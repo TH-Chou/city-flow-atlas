@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#ffffff"><title>New York in Motion · City Flow Atlas</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='none' stroke='%23b34827' stroke-width='3' d='M1 16Q11 16 17 2M1 11Q9 11 12 2M1 6Q5 6 7 2'/%3E%3C/svg%3E">
+</head><body>
+<header class="mast"><a class="brand" href="#atlas" aria-label="City Flow Atlas explorer"><svg aria-hidden="true" viewBox="0 0 30 27"><path d="M1 23C16 23 23 14 28 2M1 16C11 16 17 10 20 2M1 9Q9 9 12 2"/></svg><span>City Flow Atlas</span></a>
+<div class="opening"><h1 aria-label="New York in Motion">New York <em id="flap-board" aria-label="in Motion">in Motion</em></h1></div>
+<div class="dateline"><span>NYC yellow taxis</span><time>Jul 2024 · Sep 2026</time></div>
+<nav aria-label="Reference"><a href="#studies">Field studies</a><a href="#method">Method</a></nav></header>
+<main id="top">
+<div class="pane-switch" aria-label="Workspace view"><button type="button" data-pane="map" aria-pressed="true">Map</button><button type="button" data-pane="inspector" aria-pressed="false">Filters &amp; charts</button></div>
+<section id="atlas" aria-label="Flow explorer">
+<div id="status" role="status">Loading taxi trip records…</div>
+<div class="flow-layout"><div class="workbench">
+<section class="map-section" id="map-stage"><div class="sectionhead"><h2>Flow map</h2>
+<div class="map-actions"><button type="button" id="tour-control">Pause tour</button><button type="button" id="fullscreen" aria-pressed="false">Full screen</button><div class="switch" aria-label="Line design"><button type="button" id="bands" aria-pressed="false">Flow bands</button><button type="button" id="bundle" aria-pressed="true">Bundled</button></div></div></div>
+<div class="map-frame"><svg id="map" aria-label="Interactive taxi flow map" role="group"></svg>
+<div class="map-tools"><button id="zoom-in" aria-label="Zoom in">+</button><button id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-core" aria-label="Zoom to central routes">Core</button><button id="zoom-reset" aria-label="Reset map zoom">Fit</button></div>
+<div class="compass" aria-hidden="true"><span>N</span><svg viewBox="0 0 12 20"><path d="M6 0 L11 17 L6 13 L1 17Z"/></svg></div>
+<div class="map-readout"><div class="readout"><div><span id="focus-label">All boroughs</span><button id="unselect" hidden>Clear route</button></div>
+<strong id="count">—</strong><span id="share"></span></div>
+<div class="top-route"><small id="route-heading">Leading interzone route</small><span id="route-name">—</span><span id="route-count"></span></div><div id="cohort-values" hidden></div></div>
+<div class="watch-station" id="watch-station" hidden><span>Observing</span><strong id="watch-name"></strong><small id="watch-amount"></small></div>
+<div class="map-key"><em id="heat-label">Departures by zone</em><span class="heat-ramp"></span><small id="heat-range">0 – 100k+ trips</small><span id="map-peak" hidden></span></div>
+<div class="origin-profile" aria-labelledby="origin-title"><h3 id="origin-title">Origins by borough</h3><div id="origin-rows"></div></div>
+<aside class="matrix-inset" aria-label="Map matrix inset"><div class="sectionhead"><h2>OD matrix</h2><button type="button" id="inset-toggle" aria-expanded="true" aria-label="Collapse OD matrix">−</button></div>
+<div id="inset-body"><p class="caption">Rows depart · columns arrive</p><div id="matrix" class="matrix" aria-label="Borough origin and destination counts"></div>
+<div class="scale"><span id="scale-min">0</span><i></i><span id="scale-max"></span><small id="scale-unit">trips · log scale</small></div>
+</div></aside><div id="map-tip" class="tip" hidden></div></div>
+<div class="play-strip">
+<button id="play-loop" type="button" aria-pressed="false">Play day</button><span id="frame-label">All hours</span>
+<div class="hour-strip" aria-label="Hour of day playback"></div><button type="button" id="all-frames">Clear hour</button>
+</div><div class="map-foot"><span id="map-legend"></span><span>NYC Taxi Zones</span></div></section>
+
+</div>
+<aside class="inspector" id="inspector" aria-label="Filters and analysis"><div class="station-wire"><span class="wire-label">Trip wire</span><div class="wire-window" aria-label="Selected taxi flows"><div id="wire-track" aria-hidden="true"></div><span class="sr-only" id="wire-access"></span></div><button type="button" id="motion-switch" aria-pressed="false">Pause motion</button></div>
+<div class="rail-scroll">
+<div class="compare-nav" aria-label="Comparison mode"><span>Compare</span><div class="mode-group">
+<button type="button" data-view="overview" aria-pressed="true">Overview</button><button type="button" data-view="week" aria-pressed="false">Weekends vs weekdays</button><button type="button" data-view="holiday" aria-pressed="false">July 4 vs Thursdays</button></div></div>
+<form id="filters" class="filters">
+<div class="filter-primary"><label>Endpoint zone<select id="zone"><option value="0">All taxi zones</option></select></label><label>Trip clock<select id="clock"><option value="pickup">Departures</option><option value="dropoff">Arrivals</option></select></label></div>
+<details id="more-filters"><summary>More filters <span id="filter-summary"></span></summary>
+<div class="filter-extra"><label>Day type<select id="day"><option value="all">All days</option><option value="weekday">Weekdays¹</option><option value="weekend">Weekends</option></select></label><label>Time of day<select id="period"><option value="all">All hours</option><option value="day">Day · 07–19</option><option value="night">Night · 19–07</option><option value="evening">Evening · 18–21</option><option value="late">Late · 22–24</option></select></label><label class="airport"><input type="checkbox" id="air">Exclude airport origins</label></div></details>
+<button type="button" id="reset">Reset filters</button></form>
+<div class="rail-tabs" role="tablist" aria-label="Analysis views">
+<button type="button" role="tab" id="patterns-tab" aria-selected="true" aria-controls="patterns">Profiles</button>
+<button type="button" role="tab" id="analysis-link" aria-selected="false" aria-controls="analysis" tabindex="-1">Journey analysis</button>
+<button type="button" role="tab" id="connections-tab" aria-selected="false" aria-controls="connections" tabindex="-1">Connections</button></div>
+<div id="patterns" role="tabpanel" aria-labelledby="patterns-tab"><div class="profile-series">
+<section class="time-section"><div class="sectionhead"><div><h2>Temporal profile</h2><span class="note"><span id="time-caption">Hourly trips · drag to select hours</span></span></div>
+<div class="dates" id="date-fields"><label>From <select id="from"></select></label><label>To <select id="to"></select></label></div>
+<div class="dates" id="compare-hours" hidden><label>From <select id="cmp-start"></select></label><label>Until <select id="cmp-end"></select></label></div></div>
+<div id="compare-key" hidden></div><svg id="compare-time" hidden role="img" aria-label="Daily means by local hour and signed difference"></svg>
+<svg id="time" role="img" aria-label="Hourly timeline with date range brush"></svg><div class="time-foot"><span id="window"></span><span id="hour-read">New York local time</span></div></section>
+<section class="daypart"><div class="sectionhead"><h2><button type="button" id="radar-toggle" aria-expanded="true" aria-controls="radar-body">Daypart radar</button></h2><span class="note">Trip share · 4-hour intervals</span></div><div id="radar-body">
+<div class="radar-grid"><svg id="daypart-radar" viewBox="0 0 192 164" role="img" aria-label="Trip share by local time"></svg>
+<table id="daypart-table"><thead><tr><th scope="col">Hour</th><th scope="col" id="radar-a">Selection</th><th scope="col" id="radar-b">City</th></tr></thead><tbody></tbody></table></div>
+<div class="chart-foot"><span id="radar-read"></span><span id="radar-scale"></span></div></div></section></div>
+<section class="calendar" id="daily-panel"><div class="calendar-head"><h3><button type="button" id="calendar-toggle" aria-controls="daily-body" aria-expanded="true">Daily volume</button></h3><div class="calendar-actions"><button type="button" id="peak-day">Peak day</button><button type="button" id="month-window">All dates</button></div></div><div id="daily-body">
+<div id="calendar-grid" aria-label="Choose a date"></div><div class="chart-foot"><span id="calendar-read"></span><span id="calendar-scale"></span></div></div></section></div>
+<section id="analysis" class="analysis" role="tabpanel" aria-labelledby="analysis-link" hidden><p class="analysis-preview" id="analysis-preview"></p>
+<div id="comparison-report" hidden></div><div class="analysis-body">
+<div class="analysis-context"><span id="analysis-context"></span><a href="./data/combined-hourly-reference.svg" target="_blank" rel="noopener">Citywide reference ↗</a></div>
+<div id="analysis-status" role="status"></div>
+<div id="analysis-content" hidden>
+<div class="analysis-grid">
+<section class="rhythm"><div class="analysis-title"><h3>Rhythm of the day</h3><label class="metric-switch">Measure <select id="measure"><option value="share">Trip share</option><option value="duration">Mean duration</option><option value="fare">Mean fare</option></select></label></div>
+<div class="chart-key"><span class="sample-key">Selection</span><span class="baseline-key">Citywide</span></div>
+<svg id="rhythm-chart" role="img" aria-label="Hourly comparison for the current selection"></svg>
+<div class="chart-foot"><span id="rhythm-read"></span><span>Local hour</span></div></section>
+</div>
+<details class="ledger"><summary>Route ledger</summary><div class="analysis-title"><div><p class="caption" id="ledger-scope"></p></div><button type="button" id="ledger-export">Download CSV</button></div>
+<table id="routes-table"><thead><tr><th scope="col">Origin → destination</th>
+<th scope="col" aria-sort="descending"><button type="button" data-sort="trips">Trips</button></th>
+<th scope="col"><button type="button" data-sort="duration">Mean min</button></th>
+<th scope="col"><button type="button" data-sort="fare">Mean fare</button></th></tr></thead><tbody></tbody></table>
+<p class="caption" id="ledger-empty" hidden>No interzone routes in this selection.</p>
+<div class="chart-foot"><span>Fare is the metered amount before tips, tolls and surcharges.</span></div></details>
+</div></div></section><section id="connections" role="tabpanel" aria-labelledby="connections-tab" hidden>
+<p id="connection-scope" class="note"></p>
+<section class="network-chart"><div class="sectionhead"><h2 id="partners-title">Top destinations</h2><span id="partner-unit" class="note"></span></div>
+<div id="partner-list" role="list" aria-labelledby="partners-title"></div><p class="chart-foot" id="partner-foot"></p></section>
+<section class="network-chart"><div class="sectionhead"><h2>Trip geography</h2><span class="note">Share of selected trips</span></div>
+<div id="mix-bars"></div><table id="mix-table"><thead></thead><tbody></tbody></table></section></section>
+</div></aside></div></section></main>
+<dialog id="studies" aria-labelledby="studies-title"><form method="dialog"><button autofocus>Close</button></form><div class="sectionhead"><h2 id="studies-title">Field studies</h2><span class="note">July 2024 cases</span></div><div class="study-list">
+<button data-study="airport"><strong>Queens to Manhattan</strong><span>Weekday nights · toggle airport origins</span></button>
+<button data-study="contrast"><strong>July 4 vs ordinary Thursdays</strong><span>West Chelsea · 22–24h · daily difference</span></button>
+<button data-study="holiday"><strong>Independence Day</strong><span>July 4, 22–24h · West Chelsea departures</span></button>
+<button data-study="control"><strong>A comparison Thursday</strong><span>July 11, 22–24h · same zone and clock</span></button>
+</div><p class="event-note">On July 4, the fireworks moved to the Hudson River. Compare West Chelsea with the other Thursdays using the date fields. <a href="https://www.nyc.gov/assets/cecm/downloads/pdf/2024-july-4-street-closures-info.pdf">City street closure notice ↗</a></p></dialog>
+<dialog id="method" aria-labelledby="method-title"><form method="dialog"><button autofocus>Close</button></form><div class="sectionhead"><h2 id="method-title">Reading the lines</h2><span class="note">Design &amp; data notes</span></div>
+<div class="method-grid"><div><h3>Minard’s march, 1812</h3><svg id="minard" role="img" aria-label="Advance and retreat of the army, stroke width indicates survivors"></svg><p>Each band follows a division. Width tracks survivors along its march. Rust marks the advance, charcoal the retreat. <a href="https://friendly.github.io/HistData/reference/Minard.html">HistData</a></p></div>
+<div><h3>How to compare flows</h3><p>In New York, band width follows the square root of trip count so smaller flows stay visible. In overview, line color identifies the origin borough. Zone shading counts endpoints for the selected clock. Arrowheads point toward destinations. The bundled view groups paths through borough hubs. Both layouts show schematic connections.</p><p>Use the matrix to compare exact counts, including trips within one borough. Select a cell to inspect its busiest zone pairs and hourly profile. The map draws high-volume routes plus leading routes in each borough pair. A fine minimum stroke keeps sparse routes visible. It rescales widths within each selection. Moving marks show direction. TLC records contain pickup and dropoff zones; trip purpose and street paths are unavailable.</p></div>
+<div><h3>Coverage &amp; definitions</h3><p id="coverage"></p><p>¹ Weekdays exclude July 4, 2024 and September 7, 2026. Daytime is 07:00–18:59. The airport switch removes departures from JFK and LaGuardia. The timeline keeps all observed dates in view when you narrow the date range.</p><a href="https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page">NYC TLC trip records</a> · <a href="https://data.cityofnewyork.us/resource/8meu-9t5y.geojson">Zone geography</a></div></div></dialog>
+<script type="module" src="/src/main.ts"></script></body></html>

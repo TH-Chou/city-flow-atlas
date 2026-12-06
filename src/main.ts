@@ -1,0 +1,299 @@
+import { group, interpolateRgb, scaleLinear, select } from 'd3'
+import { createMap, type Geography } from './map'
+import { createTimeline } from './timeline'
+import { createAnalysis } from './analysis'
+import { boroughs, codes, format, initial, short, windowLabel, type Answer, type CityReference, type Filters, type Manifest, type Result } from './model'
+import {createComparisonTimeline,daily,signed} from './comparison'
+import {installFullscreen} from './fullscreen'
+import {createPlayback} from './playback'
+import {createStationMotion} from './station-motion'
+import {months,dates,totalHours,julyHours,cohorts} from './months'
+import {overview, type View} from './model'
+import './style.css'
+import './atlas-map.css'
+import './workspace.css'
+import {installWorkspace} from './workspace'
+import {createConnections} from './connections'
+import {createRadar} from './radar'
+
+function el<T extends HTMLElement=HTMLElement>(id:string) {return document.getElementById(id) as T}
+async function asset<T>(name:string):Promise<T> {
+  const response=await fetch(import.meta.env.BASE_URL+'data/'+name+'.json')
+  if(!response.ok)throw new Error('Data file unavailable: '+name)
+  return response.json()
+}
+type MarchPoint=[number,number,number,string,number]
+function drawMarch(records:MarchPoint[]){
+  const svg=select('#minard').attr('viewBox','0 0 320 105')
+  const x=scaleLinear([24,38],[14,302]), y=scaleLinear([54,56],[86,16])
+  const groups=group(records,d=>d[4]+'-'+d[3])
+  for(const pts of groups.values()) {
+    for(let i=1;i<pts.length;i++){
+      const a=pts[i-1],b=pts[i], x1=x(a[0]),y1=y(a[1]),x2=x(b[0]),y2=y(b[1])
+      const dx=x2-x1,dy=y2-y1,len=Math.hypot(dx,dy)
+      if(!len)continue
+      const ox=-dy/len,oy=dx/len,w1=a[2]*.000033,w2=b[2]*.000033
+      const poly=[[x1+ox*w1,y1+oy*w1],[x2+ox*w2,y2+oy*w2],[x2-ox*w2,y2-oy*w2],[x1-ox*w1,y1-oy*w1]]
+      svg.append('polygon').attr('points',poly.map(p=>p.join(',')).join(' ')).attr('fill',a[3]==='A'?'#b75d3d':'#32474e')
+        .append('title').text((a[3]==='A'?'Advance':'Retreat')+' · '+format(a[2])+' to '+format(b[2])+' survivors')
+    }
+  }
+  svg.append('text').attr('class','tick-text').attr('x',10).attr('y',101).text('Niemen')
+  svg.append('text').attr('class','tick-text').attr('x',311).attr('y',15).attr('text-anchor','end').text('Moscow')
+}
+async function start(){
+  const [sources,geo,march]=await Promise.all([
+    Promise.all(months.map(month=>Promise.all([
+      asset<Manifest>(month.directory+'manifest'),asset<CityReference>(month.directory+'hourly-reference')
+    ]))),
+    asset<Geography>('zones'),asset<MarchPoint[]>('minard')
+  ])
+  const [july,september]=sources
+  const manifest:Manifest={...july[0],hours:totalHours,raw:july[0].raw+september[0].raw,
+    retained:july[0].retained+september[0].retained,counts:{pickup:0,dropoff:0}}
+  const reference:CityReference={pickup:[],dropoff:[]}
+  for(const clock of ['pickup','dropoff'] as const){
+    manifest.counts[clock]=july[0].counts[clock]+september[0].counts[clock]
+    reference[clock]=july[1][clock].map((a,h)=>{
+      const b=september[1][clock][h]
+      return {trips:a.trips+b.trips,cents:a.cents+b.cents,seconds:a.seconds+b.seconds}
+    })
+  }
+  const requested=new URLSearchParams(location.search).get('compare')
+  drawMarch(march)
+  const zone=el<HTMLSelectElement>('zone')
+  for(const borough of boroughs){
+    const group=document.createElement('optgroup')
+    group.label=borough
+    for(const [id,z] of Object.entries(manifest.zones).filter(([,z])=>z.borough===borough).sort((a,b)=>a[1].name.localeCompare(b[1].name)))
+      group.append(new Option(z.name+' · '+id,id))
+    zone.append(group)
+  }
+  const f:Filters={...initial}, cells:HTMLButtonElement[]=[]
+  const worker=new Worker(new URL('./aggregate.worker.ts',import.meta.url),{type:'module'})
+  const view:View={...overview}
+  let sequence=0
+  const defaultBundled=el('bundle').getAttribute('aria-pressed')==='true'
+  const selects=['day','period','clock'] as const
+  for(const side of ['from','to']){
+    const menu=el<HTMLSelectElement>(side)
+    for(const month of months){
+      const group=document.createElement('optgroup');group.label=month.label
+      for(const date of dates.filter(d=>d.month===month))group.append(new Option(date.iso,date.iso))
+      menu.append(group)
+    }
+  }
+  function sync(){
+    for(const key of selects)el<HTMLSelectElement>(key).value=f[key]
+    const extra=[view.mode==='overview' && f.day!=='all'?el<HTMLSelectElement>('day').selectedOptions[0].text.replace('¹',''):'',f.period==='all'?'':el<HTMLSelectElement>('period').selectedOptions[0].text,f.noAirports?'No airport origins':''].filter(Boolean)
+    el('filter-summary').textContent=extra.join(' · ')
+    zone.value=String(f.zone)
+    el<HTMLInputElement>('air').checked=f.noAirports
+    el<HTMLSelectElement>('from').value=dates[Math.floor(f.from/24)].iso
+    el<HTMLSelectElement>('to').value=dates[Math.ceil(f.to/24)-1].iso
+    cells.forEach((cell,i)=>cell.setAttribute('aria-pressed',String(i===f.pair)))
+  }
+  function query(patch:Partial<Filters>,keepFrame=false){
+    Object.assign(f,patch)
+    if(!keepFrame && Object.keys(patch).length)playback.reset()
+    sync()
+    el('atlas').setAttribute('aria-busy','true')
+    worker.postMessage({id:++sequence,filters:{...f},manifest,view:{...view},analysis:view.mode==='overview' && analysis.enabled()})
+  }
+  function choosePair(id:number){query({pair:f.pair===id?-1:id})}
+  function selectPlace(id:number,tour=false){
+    query({zone:!tour && f.zone===id?0:id,pair:-1},tour)
+  }
+  const map=createMap(geo,manifest,choosePair,id=>selectPlace(id))
+  const timeline=createTimeline((from,to)=>{if(from!==f.from || to!==f.to)query({from,to})})
+  const analysis=createAnalysis(manifest,reference,()=>query({}),(from,to)=>query({from,to}))
+  const playback=createPlayback(view,f,()=>query({}))
+  const station=createStationMotion(map,manifest,playback.pause,id=>selectPlace(id,true))
+  const radar=createRadar(reference)
+  const connections=createConnections(manifest)
+  installFullscreen()
+  const startHour=el<HTMLSelectElement>('cmp-start'),endHour=el<HTMLSelectElement>('cmp-end')
+  const hourText=(n:number)=>String(n).padStart(2,'0')+':00'
+  for(let h=0;h<24;h++){
+    startHour.add(new Option(hourText(h),String(h)))
+    endHour.add(new Option(hourText(h+1),String(h+1)))
+  }
+  function compareRange(start:number,end:number){
+    view.start=start;view.end=end;startHour.value=String(start);endHour.value=String(end)
+    playback.reset();query({})
+  }
+  startHour.onchange=()=>compareRange(+startHour.value,Math.max(view.end,+startHour.value+1))
+  endHour.onchange=()=>compareRange(Math.min(view.start,+endHour.value-1),+endHour.value)
+  const compareTime=createComparisonTimeline(compareRange)
+  function changeView(mode:View['mode']){
+    Object.assign(view,overview,{mode});playback.reset()
+    const url=new URL(location.href)
+    url.searchParams.delete('month')
+    if(mode==='overview')url.searchParams.delete('compare');else url.searchParams.set('compare',mode)
+    history.replaceState(null,'',url)
+    const on=mode!=='overview'
+    document.body.classList.toggle('comparing',on)
+    el<HTMLSelectElement>('day').closest('label')!.hidden=on
+    for(const id of ['date-fields','time','daily-panel'])el(id).toggleAttribute('hidden',on)
+    for(const id of ['compare-time','compare-hours','compare-key','comparison-report','cohort-values'])el(id).toggleAttribute('hidden',!on)
+    document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===mode)))
+    startHour.value='0';endHour.value='24'
+    el('time-caption').textContent=on?'Trips per day · brush local hours':'Hourly trips · drag to select hours'
+    if(on){
+      const group=cohorts[mode]
+      el('compare-key').innerHTML='<span>'+group.a+' · '+group.daysA+(group.daysA===1?' day':' days')+'</span><span>'+group.b+' · '+group.daysB+' days</span><i>Bars show the difference</i>'
+    }
+  }
+  document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach(b=>b.onclick=()=>{
+    changeView(b.dataset.view as View['mode']);query({})
+  })
+  el('inset-toggle').onclick=()=>{
+    const body=el('inset-body'),button=el('inset-toggle')
+    body.hidden=!body.hidden;button.setAttribute('aria-expanded',String(!body.hidden))
+    button.setAttribute('aria-label',(body.hidden?'Expand':'Collapse')+' OD matrix');button.textContent=body.hidden?'+':'−'
+  }
+  function mode(on:boolean){
+    map.setBundle(on)
+    el('bands').setAttribute('aria-pressed',String(!on));el('bundle').setAttribute('aria-pressed',String(on))
+  }
+  el('zoom-core').onclick=()=>map.core()
+  const mini=codes.map((code,i)=>{
+    const row=document.createElement('div');row.className='mini-row';row.title=boroughs[i]
+    row.innerHTML='<span>'+code+'</span><i><b></b></i><span></span>';el('origin-rows').append(row);return row
+  })
+  mode(defaultBundled)
+  el('bands').onclick=()=>mode(false)
+  el('bundle').onclick=()=>mode(true)
+  const matrix=el('matrix')
+  function label(text:string,title:string){
+    const cell=document.createElement('span')
+    cell.className='label';cell.textContent=text;cell.title=title;matrix.append(cell)
+  }
+  label('↘','Origin to destination')
+  codes.forEach((c,i)=>label(c,boroughs[i]))
+  codes.forEach((c,o)=>{
+    label(c,boroughs[o])
+    boroughs.forEach((_,d)=>{
+      const i=o*5+d,cell=document.createElement('button')
+      cell.type='button';cell.className='cell';cell.dataset.cell=String(i)
+      cell.onclick=()=>choosePair(i)
+      matrix.append(cell);cells.push(cell)
+    })
+  })
+  for(const key of selects)el<HTMLSelectElement>(key).onchange=e=>query({[key]:(e.target as HTMLSelectElement).value})
+  zone.onchange=()=>query({zone:+zone.value,pair:-1})
+  el<HTMLInputElement>('air').onchange=e=>query({noAirports:(e.target as HTMLInputElement).checked})
+  for(const side of ['from','to'] as const)el<HTMLSelectElement>(side).onchange=e=>{
+    const input=e.target as HTMLSelectElement
+    const day=dates.findIndex(d=>d.iso===input.value)+1
+    if(!day){sync();return}
+    if(side==='from')query({from:(day-1)*24,to:Math.max(f.to,day*24)})
+    else query({to:day*24,from:Math.min(f.from,(day-1)*24)})
+  }
+  el('reset').onclick=()=>{changeView('overview');mode(defaultBundled);map.fit();query(initial)}
+  el('unselect').onclick=()=>query({pair:-1})
+  const studies:Record<string,Partial<Filters>>={airport:{day:'weekday',period:'night',pair:10},
+    holiday:{zone:246,period:'late',from:72,to:96},control:{zone:246,period:'late',from:240,to:264}}
+  document.querySelectorAll<HTMLButtonElement>('[data-study]').forEach(button=>button.onclick=()=>{
+    const key=button.dataset.study!
+    changeView(key==='contrast'?'holiday':'overview')
+    if(key==='contrast')view.start=22
+    startHour.value=String(view.start)
+    map.fit()
+    query({...initial,to:julyHours,...(key==='contrast'?{zone:246}:studies[key])})
+    workspace.showMap()
+  })
+  const workspace=installWorkspace(()=>query({}))
+  const mapped=new Set(geo.features.map(z=>Number(z.id)))
+  const missing=Object.keys(manifest.zones).filter(id=>!mapped.has(+id))
+  el('coverage').textContent=format(manifest.retained)+' of '+format(manifest.raw)+' pickup records pass the filters across July 2024 and September 2026. '+format(manifest.counts.dropoff)+' end in their source month. Zone IDs '+missing.join(', ')+' lack separate polygons. Their trips stay in all counts.'
+  const ramp=interpolateRgb('#f0f4f2','#214b56')
+  function render(r:Result){
+    const c=r.comparison,g=c
+    const matrix=c && g?r.matrix.map((n,i)=>n/g.daysA-c.bMatrix[i]/g.daysB):r.matrix
+    const largest=Math.max(...matrix.map(Math.abs))
+    const red=interpolateRgb('#f4f3ed','#a34427'),blue=interpolateRgb('#f4f3ed','#275f70')
+    const compact=(v:number)=>Math.abs(v)>=1000?short(Math.abs(v)):daily(Math.abs(v))
+    for(const [i,cell] of cells.entries()){
+      const n=matrix[i],amount=largest?Math.log1p(Math.abs(n))/Math.log1p(largest):0
+      cell.style.backgroundColor=c?(n<0?blue:red)(amount):ramp(amount);cell.style.color=amount>.56?'#fff':'#152a31'
+      const sign=c?(n<0?'−':n>0?'+':''):''
+      const wide=sign+(c?compact(n):short(n)),abs=Math.abs(n)
+      const tight=sign+(abs>=10000 && abs<1e6?Math.round(abs/1000)+'k':abs>=100 && abs<1000?String(Math.round(abs)):(c?compact(n):short(n)))
+      cell.innerHTML='<span class="wide-cell">'+wide+'</span><span class="tight-cell">'+tight+'</span>'
+      cell.title=boroughs[Math.floor(i/5)]+' → '+boroughs[i%5]+' · '+(c && g?g.a+' '+daily(r.matrix[i]/g.daysA)+' · '+g.b+' '+daily(c.bMatrix[i]/g.daysB)+' · Δ '+signed(n)+' trips/day':format(n)+' trips')
+      cell.setAttribute('aria-label',cell.title)
+    }
+    const destinations=f.zone!==0 && f.clock==='pickup'
+    el('origin-title').textContent=(destinations?'Destinations':'Origins')+' by borough'
+    const origins=Array<number>(5).fill(0)
+    matrix.forEach((n,i)=>{if(f.pair<0 || f.pair===i)origins[destinations?i%5:Math.floor(i/5)]+=n})
+    const peak=Math.max(...origins.map(Math.abs),1)
+    mini.forEach((row,i)=>{
+      const v=origins[i],bar=row.querySelector('b')!
+      bar.style.transform='scaleX('+Math.abs(v)/peak+')'
+      bar.style.background=c?(v<0?'#326778':'#ad4829'):'#567972'
+      row.lastElementChild!.textContent=c?(v>0?'+':v<0?'−':'')+compact(v):short(v)
+      row.title=boroughs[i]+' · '+(c?signed(v)+' trips/day difference':format(v)+' trips')
+    })
+    el('scale-max').textContent=(c?'+':'')+compact(largest)
+    el('scale-min').textContent=c?'−'+compact(largest):'0'
+    el('scale-unit').textContent=c?'Δ/day · log':'trips · log scale'
+    el('heat-label').textContent=(f.zone?(f.clock==='pickup'?'Destinations':'Origins'):(f.clock==='pickup'?'Departures':'Arrivals'))+(c?' · Δ/day':' by zone')
+    el('heat-range').textContent=c?'−5k   ·   0   ·   +5k':'0 – 100k+ trips'
+    const place=f.zone?manifest.zones[f.zone].name:'All boroughs'
+    const direction=f.pair<0?'':boroughs[Math.floor(f.pair/5)]+' → '+boroughs[f.pair%5]
+    el('focus-label').textContent=direction && f.zone?place+' · '+direction:direction || place
+    el('unselect').hidden=f.pair<0
+    el('count').textContent=format(r.total)
+    const share=r.city?(100*r.total/r.city).toFixed(3)+'%':'—'
+    el('share').textContent=share+' of '+format(r.city)+' citywide trips'
+    if(f.pair>=0 && Math.floor(f.pair/5)!==f.pair%5 && r.total){
+      const cross=r.matrix.filter((_,i)=>Math.floor(i/5)!==i%5)
+      el('share').textContent+=' · cross-borough rank '+(1+cross.filter(n=>n>r.total).length)+'/20'
+    }
+    const lead=c?c.deltaFlows[0]:r.flows[0]
+    el('route-heading').textContent=c?'Largest route difference':'Leading interzone route'
+    el('route-name').textContent=lead?manifest.zones[lead.o].name+' → '+manifest.zones[lead.d].name:'No interzone trips'
+    el('route-count').textContent=lead?(c?signed(lead.n)+' trips/day':format(lead.n)+' trips'):''
+    el('window').textContent=windowLabel(f)+' · '+r.activeHours+' selected hours · '+format(r.total)+' trips'
+    map.update(r,{...f})
+    radar(r,f,view)
+    connections(r,f,view)
+    if(c && g){
+      const a=r.total/g.daysA,b=c.bTotal/g.daysB
+      el('count').textContent=signed(a-b);el('share').textContent='trips/day · '+g.a+' minus '+g.b
+      el('cohort-values').innerHTML='<div><span>'+g.a+'</span><strong>'+daily(a)+'</strong></div><div><span>'+g.b+'</span><strong>'+daily(b)+'</strong></div>'
+      el('window').textContent=(view.frame<0?hourText(view.start)+'–'+hourText(view.end):hourText(view.frame)+'–'+hourText(view.frame+1))+' · Δ '+signed(a-b)+' trips/day'
+      el('analysis-preview').textContent=g.a+' and '+g.b.toLowerCase()+' · cohort totals and shares'
+      const row=(label:string,left:string,right:string)=>'<tr><th scope="row">'+label+'</th><td>'+left+'</td><td>'+right+'</td></tr>'
+      const pct=(n:number,total:number)=>total?(100*n/total).toFixed(3)+'%':'—'
+      el('comparison-report').innerHTML='<table><thead><tr><th>Cohorts</th><th>'+g.a+'</th><th>'+g.b+'</th></tr></thead><tbody>'+
+        row('Days',String(g.daysA),String(g.daysB))+row('Selected trips',format(r.total),format(c.bTotal))+
+        row('Trips per day',daily(a),daily(b))+row('Citywide trips',format(r.city),format(c.bCity))+
+        row('Share of city',pct(r.total,r.city),pct(c.bTotal,c.bCity))+'</tbody></table>'+
+        (r.city && c.bCity?'<p class="caption">Difference in city share · '+signed(100*(r.total/r.city-c.bTotal/c.bCity))+' percentage points.</p>':'')
+      compareTime.update(r,view)
+      playback.received(r.profile.map(n=>n/g.daysA),c.bProfile.map(n=>n/g.daysB))
+    }else {
+      timeline.update(r,{...f});analysis.update(r,f,view.frame);playback.received(r.profile)
+      if(view.frame>=0)el('window').textContent=windowLabel(f)+' · '+hourText(view.frame)+'–'+hourText(view.frame+1)+' · '+format(r.total)+' trips'
+    }
+    el('atlas').setAttribute('aria-busy','false')
+    el('status').textContent=''
+    station.update(r,f,view)
+  }
+  worker.onmessage=({data}:MessageEvent<Answer>)=>{
+    if(data.id!==sequence)return
+    if(data.result)render(data.result)
+    else fail(data.error || 'Could not calculate this selection.')
+  }
+  worker.onerror=e=>fail(e.message || 'Could not start the data worker.')
+  if(requested==='holiday' || requested==='week')changeView(requested)
+  query({})
+}
+function fail(message:string){
+  el('atlas').setAttribute('aria-busy','false')
+  el('status').textContent='Could not load the explorer. '+message
+}
+start().catch(e=>fail(String(e)))
