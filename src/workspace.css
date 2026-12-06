@@ -7,9 +7,7 @@ body { height:100dvh; display:flex; flex-direction:column }
 .mast .brand svg { width:1em; height:.9em; flex:none }
 .mast .opening { display:block; padding:0 0 0 20px; border-left:1px solid var(--rule) }
 .mast h1 { font-size:var(--mast-type); white-space:nowrap; line-height:1.04 }
-.mast .dateline { margin-left:auto; text-align:right; order:0 }
-.mast .dateline time { font-size:19px }
-.mast .dateline span { display:block; font-size:12px }
+.mast .dateline { margin-left:auto; text-align:right; order:0; font-size:clamp(14px,1.35vw,19px); line-height:1.2 }
 .mast nav { gap:16px; padding-left:17px; border-left:1px solid var(--rule) }
 main { flex:1; min-height:0; display:flex; flex-direction:column; padding-bottom:5px }
 #atlas { position:relative; flex:1; min-height:0; display:flex; flex-direction:column }
@@ -94,9 +92,8 @@ dialog .method-grid { grid-template-columns:repeat(auto-fit,minmax(min(200px,100
   .mast { --mast-type:clamp(19px,5vw,33px); display:grid; grid-template-columns:auto minmax(0,1fr); grid-template-areas:"brand title" "date nav"; align-content:center; justify-items:start; height:70px; gap:4px 12px }
   .mast .brand { grid-area:brand }
   .mast .dateline { grid-area:date; margin:0 }
-  .mast .dateline span { display:none }
   .mast .opening { grid-area:title; border:0; padding:0 }
-  .mast .dateline time { font-size:13px }
+  .mast .dateline { font-size:12px; text-align:left }
   .mast nav { grid-area:nav; justify-self:end; gap:8px; padding:0; border:0 }
   .mast nav a:first-child { display:inline }
   .mast nav a { font-size:12px }
@@ -123,7 +120,6 @@ dialog .method-grid { grid-template-columns:repeat(auto-fit,minmax(min(200px,100
 }
 @media (max-height:540px) {
   .mast { --mast-type:min(25px,5.8vw); height:40px }
-  .mast .dateline span { display:none }
   .map-section .watch-station,.map-section .origin-profile { display:none }
   .matrix-inset { right:4px; bottom:4px; padding:4px; width:210px }
   .matrix-inset .cell { min-height:15px; padding:1px 0 }
