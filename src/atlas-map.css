@@ -29,7 +29,9 @@
 .map-section .map-key .heat-ramp{display:block;height:6px;width:92px;background:linear-gradient(90deg,#f0eee6,#cb8e63)}
 .map-key .heat-ramp:before{display:none}.map-key small{font-size:11px}
 .comparing .map-key .heat-ramp,.comparing .matrix-inset .scale i {background:linear-gradient(90deg,#2f6979,#f4f3ed,#ac492b)}
-.zone-shape{stroke:#fff;stroke-width:.6;transition:fill 350ms var(--ease)}
+.zone-shape{pointer-events:fill;stroke:#fff;stroke-width:.6;transition:fill 350ms var(--ease)}
+.zone-shape.map-hover{stroke:#507572;stroke-width:1.25}
+.route.map-hover .ribbon{stroke-opacity:1}
 .selected-zone{stroke:#853716;stroke-width:1.7}.map-section .tip{bottom:48px}
 .play-strip{gap:9px;margin-top:8px}#play-loop,#all-frames{font-size:13px;padding:4px 8px;border:1px solid #a7b6b3;white-space:nowrap}
 #play-loop[aria-pressed=true]{background:#284953;color:white}

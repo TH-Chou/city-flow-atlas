@@ -46,17 +46,51 @@ export function createMap(geo:Geography, manifest:Manifest, choosePair:(i:number
   const projection=geoIdentity().reflectY(true), path=geoPath(projection)
   const center = new Map<number,Point>()
   const projected=(pt:Point):Point=>projection([pt[0]*longitudeScale,pt[1]])!
-  const show=(s:string)=>{tip.textContent=s;tip.hidden=false}
-  const hide=()=>{tip.hidden=true}
+  let hoverCandidate:Element|null=null, highlighted:Element|null=null
+  let hoverTimer:ReturnType<typeof setTimeout>|undefined
+  let movingCamera=false
+  function hide(){
+    clearTimeout(hoverTimer)
+    hoverCandidate=null
+    highlighted?.classList.remove('map-hover')
+    highlighted=null
+    if(!tip.hidden)tip.hidden=true
+  }
+  function inspect(event:PointerEvent){
+    if(movingCamera || event.buttons || event.pointerType==='touch')return
+    const node=(event.target as Element).closest('.zone-shape, .route')
+    if(node===hoverCandidate)return
+    clearTimeout(hoverTimer)
+    hoverCandidate=node
+    if(node===highlighted)return
+    // Keep the last stable reading while the pointer crosses tightly packed routes.
+    hoverTimer=setTimeout(()=>{
+      if(!node || !node.isConnected || !current){hide();return}
+      const comparison=!!current.r.comparison
+      let name:string,value:number
+      if(node.classList.contains('route')){
+        const flow=select<Element,Link>(node).datum()
+        name=flow.title;value=flow.delta
+      }else{
+        const zone=select<Element,Geography['features'][number]>(node).datum()
+        name=zone.properties.name
+        value=(current.r.comparison?.deltaHeat??current.r.heatZones)[Number(zone.id)]
+      }
+      highlighted?.classList.remove('map-hover')
+      node.classList.add('map-hover')
+      highlighted=node
+      tip.textContent=name+' · '+(comparison && value>0?'+':'')+format(Math.round(value*10)/10)+
+        (comparison?' trips/day difference':value===1?' trip':' trips')
+      if(tip.hidden)tip.hidden=false
+    },100)
+  }
+  svg.on('pointermove.inspect',inspect).on('pointerleave.inspect pointercancel.inspect',hide)
   const zones=landLayer.selectAll('path').data(coastline.features).join('path').attr('class','zone-shape').attr('fill','#edf2ef')
-    .on('pointerenter',(_,d)=>{
-      if(!current)return
-      const {r}=current, value=(r.comparison?.deltaHeat??r.heatZones)[Number(d.id)]
-      show(d.properties.name+' · '+(value>0 && r.comparison?'+':'')+format(Math.round(value*10)/10)+(r.comparison?' trips/day difference':' trips'))
-    })
-    .on('pointerleave',hide).on('click',(_,d)=>{hide();chooseZone(Number(d.id))})
+    .on('click',(_,d)=>{hide();chooseZone(Number(d.id))})
   const camera=zoom<SVGSVGElement,unknown>().scaleExtent([1,8])
     .filter(e=>e.type!=='wheel' && e.type!=='dblclick' && !e.button)
+    .on('start.inspect',()=>{movingCamera=true;hide()})
+    .on('end.inspect',()=>{movingCamera=false})
     .on('zoom',e=>{
       scene.attr('transform',e.transform.toString()).style('--map-k',e.transform.k)
       const at=center.get(watched)
@@ -120,7 +154,6 @@ export function createMap(geo:Geography, manifest:Manifest, choosePair:(i:number
     }
     const width=scaleSqrt().domain([0,max(links,d=>d.n) || 1]).range([.32,3.5])
     const color=(d:Link)=>cmp?(d.delta<0?negative:positive):colors[d.origin]
-    const description=(d:Link)=>d.title+' · '+(cmp && d.delta>0?'+':'')+format(Math.round(d.delta*10)/10)+(cmp?' trips/day difference':' trips')
     const lineFor=(d:Link)=>{
       const [x,y]=d.start,[u,v]=d.end,dx=u-x,dy=v-y
       if(bundled) {
@@ -201,9 +234,7 @@ export function createMap(geo:Geography, manifest:Manifest, choosePair:(i:number
         .attr('stroke-width',1.5).attr('transform','translate('+pt.x+','+pt.y+') rotate('+angle+')').attr('opacity',1)
       if(morph && !reduced())mark.attr('opacity',0).transition().delay(240).duration(130).attr('opacity',1)
     })
-    groups.on('pointerenter',function(_,d){show(description(d));select(this).select('.ribbon').attr('stroke-opacity',1)})
-      .on('pointerleave',function(){hide();select(this).select('.ribbon').attr('stroke-opacity',.78)})
-      .on('click',(_,d)=>{hide();choosePair(d.origin*5+d.dest)})
+    groups.on('click',(_,d)=>{hide();choosePair(d.origin*5+d.dest)})
     routes.selectAll('path.focus-line').remove()
     if(animate && !f.zone && !grow && !morph && links.length && !reduced() && !svg.node()!.closest('.playing')) {
       const trace=routes.append('path').attr('class','focus-line').attr('pathLength',1).attr('d',lineFor(links[0]))
