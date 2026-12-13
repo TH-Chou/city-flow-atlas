@@ -6,7 +6,22 @@ export function createPlayback(view:View,filters:Filters,refresh:()=>void){
   const label=document.getElementById('frame-label')!
   const clear=document.querySelector<HTMLButtonElement>('#all-frames')!
   const atlas=document.getElementById('atlas')!
+  const preview=document.getElementById('hour-preview')!
   const bars:HTMLButtonElement[]=[]
+  function inspectHour(button:HTMLButtonElement){
+    if(button.disabled){hidePreview();return}
+    const band=Math.floor(bars.indexOf(button)/4)
+    document.querySelectorAll('#daypart-table tbody tr').forEach((row,i)=>row.classList.toggle('hour-active',i===band))
+    preview.textContent=button.getAttribute('aria-label')
+    preview.hidden=false
+    const center=button.offsetLeft+button.offsetWidth/2
+    const half=preview.offsetWidth/2
+    preview.style.left=Math.max(half,Math.min(center,preview.parentElement!.clientWidth-half))+'px'
+  }
+  function hidePreview(){
+    preview.hidden=true
+    document.querySelector('#daypart-table .hour-active')?.classList.remove('hour-active')
+  }
   let playing=false,timer:ReturnType<typeof setTimeout>|undefined
   function eligible(h:number){
     if(!eligiblePeriod(filters.period,h))return false
@@ -35,6 +50,9 @@ export function createPlayback(view:View,filters:Filters,refresh:()=>void){
   for(let h=0;h<24;h++){
     const b=document.createElement('button');b.type='button';b.append(document.createElement('i'))
     if([0,6,12,18,23].includes(h))b.dataset.tick=String(h).padStart(2,'0')
+    b.onpointerenter=event=>{if(event.pointerType!=='touch')inspectHour(b)}
+    b.onfocus=()=>{if(b.matches(':focus-visible'))inspectHour(b)}
+    b.onpointerleave=b.onblur=hidePreview
     b.onclick=()=>{stop();view.frame=h;sync();refresh()};bars.push(b);strip.append(b)
   }
   clear.onclick=()=>{stop();view.frame=-1;sync();refresh()}
@@ -45,14 +63,17 @@ export function createPlayback(view:View,filters:Filters,refresh:()=>void){
     pause:stop,
     reset(){stop();view.frame=-1;sync()},
     received(profile:number[],baseline?:number[]){
-      label.textContent=view.frame<0?'All hours':String(view.frame).padStart(2,'0')+':00'
+      const count=bars.filter((_,h)=>eligible(h)).length
+      const range=count===24?'All hours':count+' hour'+(count===1?'':'s')
+      label.textContent=view.frame<0?range:String(view.frame).padStart(2,'0')+':00'
       const magnitude=profile.map((n,h)=>baseline?n-baseline[h]:n)
       const high=Math.max(1,...magnitude.map(Math.abs))
       bars.forEach((b,h)=>{
         b.setAttribute('aria-pressed',String(view.frame===h))
         const v=magnitude[h],title=String(h).padStart(2,'0')+':00 · '+(v>0 && baseline?'+':'')+Number(v.toFixed(1)).toLocaleString('en-US')+(baseline?' trips/day difference':' trips')
-        b.title=title;b.setAttribute('aria-label',title)
-        b.firstElementChild!.setAttribute('style','transform:scaleY('+Math.max(.055,Math.abs(v)/high)+');'+(baseline?'background:'+(v<0?'#346a79':'#af593a'):''))
+        b.setAttribute('aria-label',title)
+        if(!preview.hidden && b.matches(':hover,:focus-visible'))inspectHour(b)
+        b.firstElementChild!.setAttribute('style','transform:scaleY('+(v?Math.max(.055,Math.abs(v)/high):0)+');'+(baseline?'background:'+(v<0?'#346a79':'#af593a'):''))
       })
       sync();schedule()
     }

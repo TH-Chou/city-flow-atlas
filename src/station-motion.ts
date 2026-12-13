@@ -1,7 +1,7 @@
 import { format, type Filters, type Manifest, type Result, type View} from './model'
 import {daily,signed} from './comparison'
 
-interface TourMap {hasZone:(id:number)=>boolean;stopWatching:()=>void}
+interface TourMap {hasZone:(id:number)=>boolean;settle:()=>void}
 const clockLabel=(hour:number)=>String(hour).padStart(2,'0')+':00'
 
 function makeFlaps(){
@@ -33,12 +33,34 @@ export function createStationMotion(map:TourMap,manifest:Manifest,pausePlayback:
     const group=document.createElement('div');group.className='wire-set';track.append(group)
     return Array.from({length:5},()=>{const bit=document.createElement('span');group.append(bit);return bit})
   })
+  // Keep the ticker moving at the same speed when a new route changes the text width.
+  let pass:Animation|undefined
+  let distance=0
+  function syncWire(){
+    const width=track.scrollWidth/2
+    if(!width || document.hidden || manualPause || motion.matches || document.body.classList.contains('wire-offscreen')){
+      pass?.pause()
+      return
+    }
+    if(width===distance && pass){
+      if(pass.playState==='paused')pass.play()
+      return
+    }
+    const msPerPixel=31
+    const offset=Number(pass?.currentTime??0)%(width*msPerPixel)
+    pass?.cancel()
+    distance=width
+    pass=track.animate([{transform:'translateX(0)'},{transform:'translateX(-'+width+'px)'}],
+      {duration:width*msPerPixel,easing:'steps('+Math.round(width)+')',iterations:Infinity})
+    pass.currentTime=offset
+  }
   const landmarks=[161,138,246,132,65,186,145,230,41,168,74,181,206]
   let data:{r:Result;f:Filters;v:View}|undefined,places:number[]=[],index=-1,watchId=0
   let manualPause=false,tourPaused=false,visible=true,active=false,idleAt=0,timer:ReturnType<typeof setTimeout>|undefined
   function suspend(){
     clearTimeout(timer)
-    if(active){map.stopWatching();watch.hidden=true;active=false}
+    watch.hidden=true
+    active=false
   }
   function describe(){
     if(!data)return
@@ -54,21 +76,20 @@ export function createStationMotion(map:TourMap,manifest:Manifest,pausePlayback:
     ]
     sets.forEach(set=>set.forEach((span,i)=>{if(span.textContent!==bits[i])span.textContent=bits[i]}))
     accessible.textContent=bits.join('. ')
-    if(active && watchId===f.zone){
-      watch.hidden=false
-      document.getElementById('watch-name')!.textContent=manifest.zones[watchId].name
-      const value=(c?.deltaZones??r.zoneTotals)[watchId]
-      document.getElementById('watch-amount')!.textContent=c?signed(value)+' '+endpoint+'/day':format(value)+' '+endpoint
-    }
+    watch.hidden=!active || watchId!==f.zone
+  }
+  function available(){
+    return !manualPause && !tourPaused && !motion.matches && !document.hidden && visible &&
+      !document.querySelector('dialog[open]') && !document.getElementById('atlas')!.classList.contains('playing')
   }
   function schedule(){
     clearTimeout(timer)
-    if(!data || manualPause || tourPaused || motion.matches || document.hidden || !visible || !places.length){suspend();return}
+    if(!data || !available() || !places.length){suspend();return}
     const wait=idleAt-performance.now()
     if(wait>0){timer=setTimeout(schedule,Math.ceil(wait));return}
     if(!active || places.length>1){
       index=(index+1)%places.length;watchId=places[index];active=true
-      watch.hidden=true;selectPlace(watchId)
+      selectPlace(watchId)
     }
     timer=setTimeout(schedule,2000)
   }
@@ -85,13 +106,18 @@ export function createStationMotion(map:TourMap,manifest:Manifest,pausePlayback:
     const off=manualPause || motion.matches
     document.body.classList.toggle('motion-quiet',off)
     document.body.classList.toggle('motion-background',document.hidden)
+    syncWire()
     toggle.setAttribute('aria-pressed',String(off))
     toggle.textContent=motion.matches?'Reduced motion':manualPause?'Resume motion':'Pause motion'
     toggle.toggleAttribute('disabled',motion.matches)
     tourButton.textContent=tourPaused?'Resume tour':'Pause tour'
     tourButton.setAttribute('aria-pressed',String(tourPaused))
     tourButton.toggleAttribute('disabled',off)
-    if(off || document.hidden){suspend();pausePlayback()}else schedule()
+    if(off || document.hidden){
+      suspend()
+      map.settle()
+      pausePlayback()
+    }else schedule()
   }
   tourButton.addEventListener('click',()=>{
     tourPaused=!tourPaused
@@ -99,6 +125,7 @@ export function createStationMotion(map:TourMap,manifest:Manifest,pausePlayback:
     preferences()
   })
   toggle.addEventListener('click',()=>{manualPause=!manualPause;if(!manualPause)idleAt=0;preferences()})
+  document.querySelectorAll('dialog').forEach(dialog=>dialog.addEventListener('close',activity))
   motion.addEventListener('change',preferences)
   document.addEventListener('visibilitychange',preferences)
   new IntersectionObserver(([entry])=>{
@@ -107,8 +134,12 @@ export function createStationMotion(map:TourMap,manifest:Manifest,pausePlayback:
     visible=next;if(visible)schedule();else suspend()
   }).observe(document.querySelector('.map-frame')!)
   for(const [selector,flag] of [['.opening','flaps-offscreen'],['.station-wire','wire-offscreen']]){
-    new IntersectionObserver(([entry])=>document.body.classList.toggle(flag,!entry.isIntersecting)).observe(document.querySelector(selector)!)
+    new IntersectionObserver(([entry])=>{
+      document.body.classList.toggle(flag,!entry.isIntersecting)
+      if(flag==='wire-offscreen')syncWire()
+    }).observe(document.querySelector(selector)!)
   }
+  new ResizeObserver(syncWire).observe(track)
   preferences()
   return {update(r:Result,f:Filters,v:View){
     const first=!data
@@ -119,6 +150,10 @@ export function createStationMotion(map:TourMap,manifest:Manifest,pausePlayback:
     places=[...new Set([...landmarks.filter(eligible),...leaders.slice(0,6)])]
     if(active && !places.includes(watchId)){suspend();schedule()}
     describe()
-    if(first)schedule()
+    if(first){
+      // Start with the complete geography before the first two-second stop.
+      idleAt=Math.max(idleAt,performance.now()+2000)
+      schedule()
+    }
   }}
 }

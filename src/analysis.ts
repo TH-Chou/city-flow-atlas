@@ -1,3 +1,4 @@
+import {motionAllowed} from './profile-motion'
 import {months,dates as calendar,totalHours} from './months'
 import { easeCubicOut, interpolateRgb, line, max, scaleLinear, select } from 'd3'
 import { boroughs, format, short, windowLabel, type CityReference, type Filters, type JourneyStats, type Manifest, type Result, type Totals } from './model'
@@ -8,7 +9,6 @@ type Sort='trips'|'duration'|'fare'
 type Route=JourneyStats['routes'][number]
 type Selection={f:Filters;r:Result;frame:number}
 const byId=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T
-const reduceMotion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
 const money=(n:number)=>n.toLocaleString('en-US',{style:'currency',currency:'USD'})
 const metricValue=(d:Totals,metric:Metric,total:number)=>{
   if(metric==='share')return total?100*d.trips/total:null
@@ -29,9 +29,9 @@ export function createAnalysis(manifest:Manifest,reference:CityReference,request
   calendarToggle.onclick=()=>{
     dailyBody.hidden=!dailyBody.hidden
     calendarToggle.setAttribute('aria-expanded',String(!dailyBody.hidden))
-    byId('month-window').hidden=dailyBody.hidden
+    byId('calendar-actions').hidden=dailyBody.hidden
   }
-  const calendarColor=interpolateRgb('#ecf2ef','#24535c')
+  const calendarColor=interpolateRgb('#eef4f2','#14505c')
   let current:Selection|undefined,sort:Sort='trips',descending=true,activeHour=0
   let displayRows:Route[]=[]
   function waiting(){
@@ -59,9 +59,9 @@ export function createAnalysis(manifest:Manifest,reference:CityReference,request
     const step=x(1)-x(0),barWidth=step*.65
     const rect=bars.selectAll<SVGRectElement,number|null>('rect').data(values).join(
       enter=>enter.append('rect').attr('y',127).attr('height',0))
-      .interrupt().attr('x',(_,i)=>x(i)-barWidth/2).attr('width',barWidth).attr('fill','#ba633f')
+      .interrupt().attr('x',(_,i)=>x(i)-barWidth/2).attr('width',barWidth).attr('fill','#cc5837')
     const finalY=(d:number|null)=>y(d??0)
-    if(reduceMotion())rect.attr('y',finalY).attr('height',d=>127-finalY(d))
+    if(!motionAllowed())rect.attr('y',finalY).attr('height',d=>127-finalY(d))
     else rect.transition().duration(230).ease(easeCubicOut).attr('y',finalY).attr('height',d=>127-finalY(d))
     cityLine.attr('d',line<number>().x((_,i)=>x(i)).y(v=>y(v))(baseline))
     const caption=(h:number)=>String(h).padStart(2,'0')+':00 · selection '+metricLabel(values[h],metric)+' · city '+metricLabel(baseline[h],metric)+' · '+format(selection[h].trips)+' selected trips'
@@ -102,8 +102,9 @@ export function createAnalysis(manifest:Manifest,reference:CityReference,request
       const outside=i*24>=f.to || (i+1)*24<=f.from
       const intensity=high?counts[i]/high:0
       button.dataset.outside=String(outside)
+      button.classList.toggle('peak-date',!!high && counts.indexOf(high)===i)
       button.style.backgroundColor=outside?'':calendarColor(intensity)
-      button.style.color=outside?'':intensity>.59?'white':'#1a3037'
+      button.style.color=outside?'':intensity>.64?'white':'#0e252a'
       button.setAttribute('aria-pressed',String(f.from===i*24 && f.to===i*24+24))
       const label=calendar[i].label+(outside?' · outside window':' · '+format(counts[i])+' selected trips')
       button.title=label;button.setAttribute('aria-label',label+'. Select this day.')
@@ -122,6 +123,7 @@ export function createAnalysis(manifest:Manifest,reference:CityReference,request
     calendar.forEach((date,i)=>{
       if(date.month!==month)return
       const b=document.createElement('button');b.type='button';b.textContent=String(date.day)
+      b.dataset.day=String(i)
       if(date.day===1)b.style.gridColumnStart=String((date.weekday+6)%7+1)
       b.onclick=()=>chooseWindow(i*24,i*24+24);dates.push(b);grid.append(b)
     })
@@ -154,7 +156,7 @@ export function createAnalysis(manifest:Manifest,reference:CityReference,request
     rows.select('.ledger-volume b').style('transform',d=>'scaleX('+d.n/largest+')')
     rows.select('.duration').text(d=>mean(d,'duration').toFixed(1))
     rows.select('.fare').text(d=>money(mean(d,'fare')))
-    if(!reduceMotion())rows.each(function(d){
+    if(motionAllowed())rows.each(function(d){
       const start=old.get(key(d))
       if(start===undefined)return
       const dy=start-this.getBoundingClientRect().top
@@ -209,7 +211,8 @@ export function createAnalysis(manifest:Manifest,reference:CityReference,request
     if(r.total){
       const fare=r.journeys.hours.reduce((sum,d)=>sum+d.cents,0)/(100*r.total)
       const minutes=r.journeys.hours.reduce((sum,d)=>sum+d.seconds,0)/(60*r.total)
-      byId('analysis-preview').textContent=minutes.toFixed(1)+' min per trip · '+money(fare)+' mean metered fare'
+      byId('analysis-preview').innerHTML='<span><strong>'+minutes.toFixed(1)+'</strong> min per trip</span>'+
+        '<span><strong>'+money(fare)+'</strong> mean fare</span>'
     }
     byId('analysis-status').textContent='';content.hidden=false;drawRhythm();drawLedger()
   }}

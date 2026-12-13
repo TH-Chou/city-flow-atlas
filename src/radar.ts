@@ -18,7 +18,7 @@ function bandShares(profile:number[],view?:View){
 
 export function createRadar(reference:CityReference){
   const toggle=document.getElementById('radar-toggle')!,body=document.getElementById('radar-body')!
-  const compact=matchMedia('(min-width:761px) and (max-height:849px), (min-width:761px) and (max-width:1100px) and (max-height:950px)')
+  const compact=matchMedia('(min-width:761px) and (max-height:849px)')
   let chosen=false
   function expand(open:boolean){body.hidden=!open;toggle.setAttribute('aria-expanded',String(open))}
   expand(!compact.matches)

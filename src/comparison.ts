@@ -12,7 +12,9 @@ export function createComparisonTimeline(choose:(start:number,end:number)=>void)
   const x=scaleLinear().domain([0,24])
   let current:{r:Result;v:View}|undefined
   const read=document.getElementById('hour-read')!
-  const selection=brushX<unknown>().handleSize(5).on('end',(e:D3BrushEvent<unknown>)=>{
+  const selection=brushX<unknown>().handleSize(5).on('brush',e=>{
+    if(e.sourceEvent)overlay.classed('full-domain',false)
+  }).on('end',(e:D3BrushEvent<unknown>)=>{
     if(!e.sourceEvent || !current)return
     const sel=e.selection as [number,number]|null
     const a=sel?Math.min(23,Math.max(0,Math.round(x.invert(sel[0])))):0
@@ -56,6 +58,7 @@ export function createComparisonTimeline(choose:(start:number,end:number)=>void)
     position.interrupt().attr('display',v.frame<0?'none':null).attr('width',x(1)-x(0)).attr('y',4).attr('height',130)
     if(animate && prior && v.frame>=0 && motionAllowed())position.transition().duration(profileDuration).ease(easeCubicInOut).attr('x',x(v.frame))
     else position.attr('x',x(v.frame))
+    overlay.classed('full-domain',v.start===0 && v.end===24)
     overlay.call(selection.extent([[48,4],[width-12,135]]))
     const range:[number,number]=[x(v.start),x(v.end)]
     const previous=brushSelection(overlay.node()!) as [number,number]|null
@@ -64,10 +67,12 @@ export function createComparisonTimeline(choose:(start:number,end:number)=>void)
       if(animate && previous && motionAllowed())overlay.transition().duration(profileDuration).ease(easeCubicInOut).call(selection.move,range)
       else overlay.call(selection.move,range)
     }
+    read.classList.remove('inspecting')
     svg.on('pointermove',e=>{
+      read.classList.add('inspecting')
       const h=Math.max(0,Math.min(23,Math.floor(x.invert(pointer(e,svg.node())[0]))))
       read.textContent=String(h).padStart(2,'0')+':00 · '+g.a+' '+daily(a[h])+' · '+g.b+' '+daily(b[h])+' · Δ '+signed(diff[h])
-    }).on('pointerleave',()=>{read.textContent='New York local time'})
+    }).on('pointerleave',()=>{read.classList.remove('inspecting');read.textContent='New York local time'})
   }
   new ResizeObserver(()=>{
     const width=svg.node()!.clientWidth

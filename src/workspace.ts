@@ -8,6 +8,7 @@ export function installWorkspace(requestAnalysis:()=>void){
   }
   panes.forEach(button=>button.onclick=()=>choosePane(button.dataset.pane!))
   function chooseTab(tab:HTMLButtonElement){
+    if(tab.getAttribute('aria-selected')==='true')return
     for(const button of tabs){
       const active=button===tab
       button.tabIndex=active?0:-1

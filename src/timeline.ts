@@ -8,21 +8,50 @@ export function createTimeline(change:(a:number,b:number)=>void) {
   const animateProfile=createProfileMotion(svg.node()!)
   const grid=svg.append('g'), silhouette=svg.append('path').attr('fill','#b9cccc')
   const outline=svg.append('path').attr('fill','none').attr('stroke','#3a6269').attr('stroke-width',1)
+  const dayBand=svg.append('rect').attr('y',9).attr('height',91)
+    .attr('pointer-events','none').attr('fill','#db602e').attr('fill-opacity',.26).attr('display','none')
   const overlay=svg.append('g').attr('class','brush')
   const rule=svg.append('line').attr('pointer-events','none').attr('stroke','#a54024').attr('y1',9).attr('y2',100).attr('opacity',0)
   const x=scaleLinear()
   let hours=0
   let current:{r:Result; f:Filters}|undefined
   const read=document.getElementById('hour-read')!
+  const calendar=document.getElementById('calendar-grid')!
+  function previewDate(event:Event){
+    const button=(event.target as Element).closest<HTMLButtonElement>('button[data-day]')
+    if(!button || !current)return
+    const start=Number(button.dataset.day)*24
+    dayBand.attr('x',x(start)).attr('width',x(start+24)-x(start)).attr('display',null)
+  }
+  function clearDate(){dayBand.attr('display','none')}
+  calendar.addEventListener('pointerover',previewDate)
+  calendar.addEventListener('focusin',previewDate)
+  calendar.addEventListener('pointerout',clearDate)
+  calendar.addEventListener('focusout',clearDate)
+  let highlighted:Element|null=null
+  function highlightDay(index:number){
+    if(highlighted?.getAttribute('data-day')===String(index))return
+    highlighted?.classList.remove('day-active')
+    highlighted=calendar.querySelector('[data-day="'+index+'"]')
+    highlighted?.classList.add('day-active')
+  }
   svg.on('pointermove',e=>{
     if(!current || e.buttons)return
     const [px,py]=pointer(e,svg.node()),[min,max]=x.range()
     if(px<min || px>max || py<9 || py>100){clearRead();return}
     const hour=Math.min(hours-1,Math.floor(x.invert(px))), d=Math.floor(hour/24)+1
     rule.attr('x1',x(hour+.5)).attr('x2',x(hour+.5)).attr('opacity',.8)
+    highlightDay(d-1)
+    read.classList.add('inspecting')
     read.textContent=dates[d-1].label+', '+String(hour%24).padStart(2,'0')+':00 · '+format(current.r.hourly[hour])+' trips'
   }).on('pointerleave',clearRead)
-  function clearRead(){rule.attr('opacity',0);read.textContent='New York local time'}
+  function clearRead(){
+    highlighted?.classList.remove('day-active')
+    highlighted=null
+    read.classList.remove('inspecting')
+    rule.attr('opacity',0)
+    read.textContent='New York local time'
+  }
   function brushed(e:D3BrushEvent<unknown>) {
     if(!e.sourceEvent || !current)return
     const v=e.selection as [number,number]|null
@@ -31,14 +60,16 @@ export function createTimeline(change:(a:number,b:number)=>void) {
       a=Math.max(0,Math.min(hours-1,Math.round(x.invert(v[0]))))
       b=Math.min(hours,Math.max(a+1,Math.round(x.invert(v[1]))))
     }
+    overlay.classed('full-domain',a===0 && b===hours)
     change(a,b)
     if(a===current.f.from && b===current.f.to)document.getElementById('window')!.textContent=
-      windowLabel(current.f)+' · '+current.r.activeHours+' selected hours · '+format(current.r.total)+' trips'
+      windowLabel(current.f)+' · '+format(current.r.activeHours)+' hours · '+format(current.r.total)+' trips'
     overlay.call(brush.move,[x(a),x(b)])
   }
   const brush=brushX<unknown>().handleSize(5).on('brush',e=>{
     if(!current || !e.sourceEvent || !e.selection)return
     clearRead()
+    overlay.classed('full-domain',false)
     const [a,b]=e.selection as [number,number]
     const from=Math.min(hours-1,Math.max(0,Math.round(x.invert(a))))
     document.getElementById('window')!.textContent=windowLabel({...current.f,from,to:Math.min(hours,Math.max(from+1,Math.round(x.invert(b))))})
@@ -47,6 +78,7 @@ export function createTimeline(change:(a:number,b:number)=>void) {
   function draw(animate=false){
     if(!current)return
     clearRead()
+    clearDate()
     const w=svg.node()!.clientWidth,h=128,top=9,bottom=100
     if(!w){drawnWidth=0;return}
     drawnWidth=w
@@ -79,6 +111,7 @@ export function createTimeline(change:(a:number,b:number)=>void) {
       const precision=values[0]<10?10:1
       labels.forEach((label,i)=>label.text(short(Math.round(values[0]*i/2*precision)/precision)))
     },animate)
+    overlay.classed('full-domain',f.from===0 && f.to===hours)
     overlay.call(brush.extent([[42,top],[w-8,bottom]]))
     const range:[number,number]=[x(f.from),x(f.to)]
     const previous=brushSelection(overlay.node()!) as [number,number]|null
