@@ -5,7 +5,7 @@ import { boroughs, codes, format, type Filters, type Manifest, type Result } fro
 
 export type Geography = FeatureCollection<MultiPolygon, {name:string;borough:string}>
 type Point = [number, number]
-type Link = {start:Point; end:Point; origin:number; dest:number; n:number; title:string; key:string; delta:number}
+type Link = {start:Point; end:Point; oId:number; dId:number; origin:number; dest:number; n:number; title:string; key:string; delta:number}
 const hubs:Point[] = [[-73.975,40.766],[-73.952,40.649],[-73.845,40.733],[-73.878,40.848],[-74.148,40.581]]
 const colors = ['#d24a24','#196d7e','#c28125','#477754','#795781']
 const positive='#ac492b',negative='#2f6979'
@@ -49,7 +49,10 @@ export function createMap(geo:Geography, manifest:Manifest, choosePair:(i:number
   const landLayer=scene.append('g')
   const retiring=scene.append('g').attr('aria-hidden','true').attr('pointer-events','none')
   const routes=scene.append('g').attr('class','routes')
-  const highlight=scene.append('path').attr('class','highlight-path').attr('pointer-events','none')
+  const highlightLayer=scene.append('g').attr('pointer-events','none')
+  const highlight=highlightLayer.append('path').attr('class','highlight-path')
+  const highlightOrigin=highlightLayer.append('circle').attr('class','highlight-origin').attr('r',3.6).attr('display','none')
+  const highlightDest=highlightLayer.append('circle').attr('class','highlight-dest').attr('r',3.8).attr('display','none')
   const places=scene.append('g').attr('pointer-events','none')
   const target=scene.append('g').attr('class','tour-target').attr('pointer-events','none').attr('display','none')
   target.append('circle').attr('class','target-ring').attr('r',10)
@@ -66,17 +69,33 @@ export function createMap(geo:Geography, manifest:Manifest, choosePair:(i:number
   let inspectedCell:HTMLElement|null=null
   let hoverCandidate:Element|null=null, highlighted:Element|null=null
   let hoverTimer:ReturnType<typeof setTimeout>|undefined
-  let movingCamera=false
+  let movingCamera=false, cameraScale=1, spotlit=false
   let focusTransform=zoomIdentity
   let mapWidth=0
+  function placePins(start:Point|null,end:Point|null){
+    if(!start || !end){
+      highlightOrigin.attr('display','none')
+      highlightDest.attr('display','none')
+      return
+    }
+    highlightOrigin.attr('display',null).attr('cx',start[0]).attr('cy',start[1]).attr('r',3.6/cameraScale)
+    highlightDest.attr('display',null).attr('cx',end[0]).attr('cy',end[1]).attr('r',3.8/cameraScale)
+  }
   function hide(){
     clearTimeout(hoverTimer)
     hoverCandidate=null
     highlighted?.classList.remove('map-hover')
     highlighted=null
+    if(spotlit){
+      spotlit=false
+      zones.classed('map-hover',false)
+      routes.classed('previewing',false)
+      routes.selectAll('.route').classed('preview-route',false)
+    }
     inspectedCell?.classList.remove('route-active')
     inspectedCell=null
     highlight.attr('d',null)
+    placePins(null,null)
     if(!tip.hidden)tip.hidden=true
   }
   function inspect(event:PointerEvent){
@@ -99,9 +118,11 @@ export function createMap(geo:Geography, manifest:Manifest, choosePair:(i:number
         inspectedCell=document.querySelector('[data-cell="'+(flow.origin*5+flow.dest)+'"]')
         inspectedCell?.classList.add('route-active')
         highlight.attr('d',node.querySelector('.ribbon')!.getAttribute('d'))
+        placePins(flow.start,flow.end)
       }else{
         const zone=select<Element,Geography['features'][number]>(node).datum()
         highlight.attr('d',null)
+        placePins(null,null)
         name=zone.properties.name
         value=(current.r.comparison?.deltaHeat??current.r.heatZones)[Number(zone.id)]
       }
@@ -130,12 +151,18 @@ export function createMap(geo:Geography, manifest:Manifest, choosePair:(i:number
     })
   }
   const camera=zoom<SVGSVGElement,unknown>().scaleExtent([1,8])
-    .filter(e=>e.type!=='wheel' && e.type!=='dblclick' && !e.button)
+    .filter(e=>e.type!=='dblclick' && !e.button)
+    .wheelDelta(e=>-e.deltaY*(e.deltaMode===1?.05:e.deltaMode?1:.0022)*(e.ctrlKey?4.5:1))
     .on('start.inspect',()=>{movingCamera=true;hide()})
     .on('end.inspect',()=>{movingCamera=false;fitLabels()})
     .on('zoom',e=>{
+      cameraScale=e.transform.k
       scene.attr('transform',e.transform.toString())
       places.style('--map-k',e.transform.k)
+      if(highlightOrigin.attr('display')===null){
+        highlightOrigin.attr('r',3.6/cameraScale)
+        highlightDest.attr('r',3.8/cameraScale)
+      }
       const at=center.get(watched)
       if(at){
         target.attr('transform','translate('+at+') scale('+1/e.transform.k+')')
@@ -213,45 +240,47 @@ export function createMap(geo:Geography, manifest:Manifest, choosePair:(i:number
       target.node()!.animate([{opacity:0},{opacity:1}],{duration:250,easing:'ease-out'})
     }else svg.call(camera.transform,focusTransform)
   }
-  function drawRoutes(animate=false,morph=false,grow=false) {
+  function curveBetween(start:Point,end:Point,originBorough:number,destBorough:number){
+    const [x,y]=start,[u,v]=end,dx=u-x,dy=v-y
+    if(bundled) {
+      // Keep both controls between the endpoints along the travel axis.
+      // This prevents local routes from doubling back around a distant hub.
+      const anchors=hubs.map(projected)
+      const corridor=projected([-73.957,40.723])
+      const len=Math.hypot(dx,dy)||1
+      const ux=dx/len,uy=dy/len
+      const control=(hub:Point,from:number,to:number):Point=>{
+        const hx=.56*hub[0]+.44*corridor[0]-x
+        const hy=.56*hub[1]+.44*corridor[1]-y
+        const along=Math.max(from*len,Math.min(to*len,hx*ux+hy*uy))
+        const side=Math.max(-.33*len,Math.min(.33*len,hy*ux-hx*uy))+Math.min(3,.11*len)
+        return [x+along*ux-side*uy,y+along*uy+side*ux]
+      }
+      const a=control(anchors[originBorough],.14,.46)
+      const b=control(anchors[destBorough],.54,.86)
+      return bundle([start,a,b,end])!
+    }
+    return 'M'+x+','+y+' Q'+((x+u)/2-dy*.20)+','+((y+v)/2+dx*.20)+' '+u+','+v
+  }
+  function drawRoutes(animate=false,morph=false,grow=false,growClock:Filters['clock']='pickup') {
     if(!current)return
     const {r,f}=current, cmp=r.comparison
     const anchors=hubs.map(projected)
-    const corridor=projected([-73.957,40.723])
     const links:Link[]=[]
     const data=cmp?.deltaFlows??r.mapFlows
     for(const flow of data){
       const a=center.get(flow.o),b=center.get(flow.d)
       if(!a || !b)continue
       const orig=manifest.zones[flow.o],dest=manifest.zones[flow.d]
-      links.push({start:a,end:b,origin:boroughs.indexOf(orig.borough),dest:boroughs.indexOf(dest.borough),
+      links.push({start:a,end:b,oId:flow.o,dId:flow.d,origin:boroughs.indexOf(orig.borough),dest:boroughs.indexOf(dest.borough),
         n:Math.abs(flow.n),delta:flow.n,key:flow.o+'-'+flow.d,title:orig.name+' → '+dest.name})
     }
     const highest=max(links,d=>d.n) || 1
     const width=scaleSqrt().domain([0,highest]).range(f.zone?[.52,3.2]:[.42,3.6])
     const color=(d:Link)=>cmp?(d.delta<0?negative:positive):colors[d.origin]
-    const lineFor=(d:Link)=>{
-      const [x,y]=d.start,[u,v]=d.end,dx=u-x,dy=v-y
-      if(bundled) {
-        // Keep both controls between the endpoints along the travel axis.
-        // This prevents local routes from doubling back around a distant hub.
-        const len=Math.hypot(dx,dy)||1
-        const ux=dx/len,uy=dy/len
-        const control=(hub:Point,from:number,to:number):Point=>{
-          const hx=.56*hub[0]+.44*corridor[0]-x
-          const hy=.56*hub[1]+.44*corridor[1]-y
-          const along=Math.max(from*len,Math.min(to*len,hx*ux+hy*uy))
-          const side=Math.max(-.33*len,Math.min(.33*len,hy*ux-hx*uy))+Math.min(3,.11*len)
-          return [x+along*ux-side*uy,y+along*uy+side*ux]
-        }
-        const a=control(anchors[d.origin],.14,.46)
-        const b=control(anchors[d.dest],.54,.86)
-        return bundle([d.start,a,b,d.end])!
-      }
-      return 'M'+x+','+y+' Q'+((x+u)/2-dy*.20)+','+((y+v)/2+dx*.20)+' '+u+','+v
-    }
-    const shapes=new Map(links.map(link=>[link,lineFor(link)]))
+    const shapes=new Map(links.map(link=>[link,curveBetween(link.start,link.end,link.origin,link.dest)]))
     const shapeFor=(link:Link)=>shapes.get(link)!
+    const softTransition=animate && !grow && !morph && !reduced()
     const groups=routes.selectAll<SVGGElement,Link>('g.route').data(links,d=>d.key).join(
       enter=>{
         const g=enter.append('g').attr('class','route')
@@ -259,9 +288,24 @@ export function createMap(geo:Geography, manifest:Manifest, choosePair:(i:number
         g.append('path').attr('class','bearing').attr('pointer-events','none')
         g.append('path').attr('class','route-hit')
         g.append('circle').attr('class','endpoint').attr('pointer-events','none')
+        if(softTransition)g.each(function(){
+          this.animate([{opacity:0},{opacity:1}],{duration:220,easing:'ease-out'})
+        })
         return g
       },
-      update=>update,exit=>exit.remove()).order()
+      update=>update,
+      exit=>{
+        if(softTransition){
+          exit.each(function(){
+            const node=this as SVGGElement
+            node.classList.remove('route')
+            node.style.pointerEvents='none'
+            retiring.node()!.append(node)
+            const fade=node.animate([{opacity:1},{opacity:0}],{duration:170,easing:'ease-out',fill:'forwards'})
+            fade.onfinish=()=>node.remove()
+          })
+        }else exit.remove()
+      }).order()
     // Limit simultaneous beacons to the busiest routes, while retaining every mapped line.
     groups.each(function(d,i){
       const beacon=select(this).selectAll<SVGGElement,Link>('g.traveller').data(i<36?[d]:[]).join(enter=>{
@@ -274,12 +318,12 @@ export function createMap(geo:Geography, manifest:Manifest, choosePair:(i:number
         .style('--travel-delay',(i%11)*43+'ms')
     })
     groups.select<SVGCircleElement>('.endpoint')
-      .attr('display',(_,i)=>f.zone && i<18?null:'none')
-      .attr('cx',d=>f.clock==='pickup'?d.end[0]:d.start[0])
-      .attr('cy',d=>f.clock==='pickup'?d.end[1]:d.start[1])
+      .attr('display',(_,i)=>(f.zone || f.pair>=0) && i<18?null:'none')
+      .attr('cx',d=>growClock==='pickup'?d.end[0]:d.start[0])
+      .attr('cy',d=>growClock==='pickup'?d.end[1]:d.start[1])
       .attr('fill',color).attr('r',d=>.85+width(d.n)*.44)
     const ribbons=groups.select<SVGPathElement>('.ribbon').interrupt().attr('stroke',color)
-      .attr('stroke-opacity',d=>(f.zone ? .57 : .46)+.39*Math.sqrt(d.n/highest)).attr('stroke-width',d=>width(d.n))
+      .attr('stroke-opacity',d=>(f.zone || f.pair>=0 ? .57 : .46)+.39*Math.sqrt(d.n/highest)).attr('stroke-width',d=>width(d.n))
     if(grow && !reduced()){
       const distance=(d:Link)=>Math.hypot(d.end[0]-d.start[0],d.end[1]-d.start[1])
       const longest=max(links,distance) || 1
@@ -288,11 +332,11 @@ export function createMap(geo:Geography, manifest:Manifest, choosePair:(i:number
         const delay=72+40*reach+index%6*7,duration=250+115*reach
         this.getAnimations().filter(a=>a.id==='flow-growth').forEach(a=>a.cancel())
         // A negative offset reveals an arrival from its selected destination back to the origin.
-        this.animate([{strokeDasharray:'1 1',strokeDashoffset:f.clock==='pickup'?'1':'-1'},
+        this.animate([{strokeDasharray:'1 1',strokeDashoffset:growClock==='pickup'?'1':'-1'},
           {strokeDasharray:'1 1',strokeDashoffset:'0'}],
           {id:'flow-growth',duration,delay,fill:'backwards',easing:'cubic-bezier(.21,.72,.22,1)'})
         const arrow=this.parentElement?.querySelector('.bearing')
-        if(arrow && index<6)arrow.animate([{opacity:0},{opacity:1}],
+        if(arrow)arrow.animate([{opacity:0},{opacity:1}],
           {id:'flow-bearing',delay:delay+duration*.48,duration:90,fill:'backwards'})
       })
     }
@@ -316,13 +360,17 @@ export function createMap(geo:Geography, manifest:Manifest, choosePair:(i:number
       })
     }else ribbons.attr('d',shapeFor)
     groups.select('.route-hit').attr('d',shapeFor).attr('stroke-width',d=>Math.max(width(d.n),5))
-    groups.select<SVGPathElement>('.bearing').interrupt().each(function(d,i){
+    const placedArrows:Point[]=[]
+    groups.select<SVGPathElement>('.bearing').interrupt().each(function(d){
       const mark=select(this)
-      if(i>=6){mark.attr('d',null);return}
+      if(placedArrows.length>=16){mark.attr('d',null);return}
       const guide=this.parentElement!.querySelector<SVGPathElement>('.route-hit')!
       const length=guide.getTotalLength()
-      if(length<18){mark.attr('d',null);return}
-      const pt=guide.getPointAtLength(length*.62),next=guide.getPointAtLength(length*.62+1)
+      if(length<22){mark.attr('d',null);return}
+      const pt=guide.getPointAtLength(length*.62)
+      if(placedArrows.some(([ax,ay])=>Math.hypot(pt.x-ax,pt.y-ay)<20)){mark.attr('d',null);return}
+      placedArrows.push([pt.x,pt.y])
+      const next=guide.getPointAtLength(length*.62+1)
       const angle=180*Math.atan2(next.y-pt.y,next.x-pt.x)/Math.PI
       mark.attr('d','M-2.5,-2.5L1,0L-2.5,2.5').attr('fill','none').attr('stroke',color(d))
         .attr('stroke-width',1.5).attr('transform','translate('+pt.x+','+pt.y+') rotate('+angle+')').attr('opacity',1)
@@ -382,31 +430,77 @@ export function createMap(geo:Geography, manifest:Manifest, choosePair:(i:number
   layout()
   return {
     update(r:Result,f:Filters){
-      const grow=f.zone!==0 && (f.zone!==current?.f.zone || f.clock!==current?.f.clock)
-      const changed=(current?.f.zone??0)!==f.zone || grow
+      const prev=current?.f
+      const growClock:Filters['clock']=!f.zone && f.pair>=0?'pickup':f.clock
+      const prevClock:Filters['clock']=!prev?.zone && (prev?.pair??-1)>=0?'pickup':(prev?.clock??f.clock)
+      const zoneChanged=(prev?.zone??0)!==f.zone
+      const pairChanged=!f.zone && !(prev?.zone) && (prev?.pair??-1)!==f.pair
+      const grow=(f.zone!==0 && (zoneChanged || f.clock!==prev?.clock)) || (f.pair>=0 && pairChanged)
+      const changed=zoneChanged || pairChanged || grow
       if(changed){
         clearTimeout(lightTimer)
-        retractRoutes(current?.f.clock??f.clock)
+        retractRoutes(prevClock)
         routes.selectAll('*').remove()
         routes.classed('signals-ready',false).classed('entering-place',true)
-        focusZone(f.zone,true,r,f)
-        if(!f.zone || !center.has(f.zone))zoomTo(0)
+        if(zoneChanged || f.zone){
+          focusZone(f.zone,true,r,f)
+          if(!f.zone || !center.has(f.zone))zoomTo(0)
+        }
       }
       if(!!current?.r.comparison!==!!r.comparison)updateKey(!!r.comparison)
-      current={r,f};hide();drawRoutes(true,false,grow)
+      current={r,f};hide();drawRoutes(true,false,grow,growClock)
+      const hasSignals=!!f.zone || f.pair>=0
       if(changed){
-        const light=()=>routes.classed('entering-place',false).classed('signals-ready',!!f.zone)
+        const light=()=>routes.classed('entering-place',false).classed('signals-ready',hasSignals)
         if(grow && !reduced())lightTimer=setTimeout(light,515)
         else light()
-      }
+      }else routes.classed('signals-ready',hasSignals)
     },
-    setBundle(on:boolean){if(bundled===on)return;hide();bundled=on;drawRoutes(true,true)},
+    setBundle(on:boolean){
+      if(bundled===on)return
+      hide();bundled=on
+      const growClock:Filters['clock']=current && !current.f.zone && current.f.pair>=0?'pickup':(current?.f.clock??'pickup')
+      drawRoutes(true,true,false,growClock)
+    },
     hasZone(id:number){return center.has(id)},
     preview(pair:number){
       if(pair<0 && !routes.classed('previewing'))return
       routes.classed('previewing',pair>=0)
       routes.selectAll<SVGGElement,Link>('.route')
         .classed('preview-route',d=>d.origin*5+d.dest===pair)
+    },
+    spotlight(originId:number,destId=0){
+      hide()
+      if(originId<=0)return
+      spotlit=true
+      zones.classed('map-hover',d=>{
+        const zid=Number(d.id)
+        return (originId>0 && zid===originId) || (destId>0 && zid===destId)
+      })
+      if(destId>0){
+        const key=originId+'-'+destId
+        routes.classed('previewing',true)
+        let matchedPath:string|null=null
+        routes.selectAll<SVGGElement,Link>('.route').classed('preview-route',function(d){
+          const hit=d.key===key
+          if(hit)matchedPath=this.querySelector('.ribbon')?.getAttribute('d')??null
+          return hit
+        })
+        const a=center.get(originId),b=center.get(destId)
+        const orig=manifest.zones[originId],dest=manifest.zones[destId]
+        if(a && b && orig && dest){
+          highlight.attr('d',matchedPath??curveBetween(a,b,boroughs.indexOf(orig.borough),boroughs.indexOf(dest.borough)))
+          placePins(a,b)
+        }
+        if(orig && dest){
+          inspectedCell=document.querySelector('[data-cell="'+(boroughs.indexOf(orig.borough)*5+boroughs.indexOf(dest.borough))+'"]')
+          inspectedCell?.classList.add('route-active')
+        }
+      }else{
+        routes.classed('previewing',true)
+        routes.selectAll<SVGGElement,Link>('.route')
+          .classed('preview-route',d=>d.oId===originId || d.dId===originId)
+      }
     },
     settle(){
       clearTimeout(lightTimer)
@@ -415,7 +509,7 @@ export function createMap(geo:Geography, manifest:Manifest, choosePair:(i:number
       retiring.selectAll('*').remove()
       routes.selectAll('*').interrupt()
       for(const animation of svg.node()!.getAnimations({subtree:true}))animation.cancel()
-      routes.classed('entering-place',false).classed('signals-ready',!!watched)
+      routes.classed('entering-place',false).classed('signals-ready',!!watched || (current?.f.pair??-1)>=0)
       drawRoutes()
     },
     core(){

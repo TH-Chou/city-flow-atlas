@@ -24,23 +24,55 @@ async function asset<T>(name:string):Promise<T> {
   return response.json()
 }
 type MarchPoint=[number,number,number,string,number]
+const retreatTemps:readonly [number,number,string][]=[
+  [37.6,0,'Oct 18'],[36.0,0,'Oct 24'],[33.2,-9,'Nov 9'],[32.0,-21,'Nov 14'],
+  [29.2,-11,'Nov 24'],[28.5,-20,'Nov 28'],[27.2,-24,'Dec 1'],[26.7,-30,'Dec 6'],[25.3,-26,'Dec 7']
+]
 function drawMarch(records:MarchPoint[]){
-  const svg=select('#minard').attr('viewBox','0 0 320 105')
-  const x=scaleLinear([24,38],[14,302]), y=scaleLinear([54,56],[86,16])
-  const groups=group(records,d=>d[4]+'-'+d[3])
-  for(const pts of groups.values()) {
+  const svg=select('#minard').attr('viewBox','0 0 320 136')
+  const x=scaleLinear([24,38],[14,302]), y=scaleLinear([53.9,56],[82,13])
+  const ty=scaleLinear([-32,2],[125,95])
+  const retreatLat=(lon:number)=>{
+    const main=records.filter(r=>r[4]===1 && r[3]==='R')
+    let best=main[0]
+    for(const pt of main)if(Math.abs(pt[0]-lon)<Math.abs(best[0]-lon))best=pt
+    return y(best[1])
+  }
+  const guides=svg.append('g')
+  guides.append('line').attr('x1',x(25.3)).attr('x2',x(37.6)).attr('y1',ty(0)).attr('y2',ty(0))
+    .attr('stroke','#cbd7d6').attr('stroke-width',.7)
+  for(const [lon,temp] of retreatTemps){
+    guides.append('line').attr('x1',x(lon)).attr('x2',x(lon)).attr('y1',retreatLat(lon)).attr('y2',ty(temp))
+      .attr('stroke','#c4d3d2').attr('stroke-width',.65).attr('stroke-dasharray','1.6 2')
+  }
+  const groups=[...group(records,d=>d[4]+'-'+d[3]).entries()]
+    .sort((a,b)=>a[0].endsWith('A')===b[0].endsWith('A')?0:a[0].endsWith('A')?-1:1)
+  const bands=svg.append('g')
+  for(const [,pts] of groups) {
+    const fill=pts[0][3]==='A'?'#b75d3d':'#32474e'
     for(let i=1;i<pts.length;i++){
       const a=pts[i-1],b=pts[i], x1=x(a[0]),y1=y(a[1]),x2=x(b[0]),y2=y(b[1])
       const dx=x2-x1,dy=y2-y1,len=Math.hypot(dx,dy)
       if(!len)continue
-      const ox=-dy/len,oy=dx/len,w1=a[2]*.000033,w2=b[2]*.000033
+      const ox=-dy/len,oy=dx/len,w1=Math.max(.45,a[2]*.000032),w2=Math.max(.45,b[2]*.000032)
       const poly=[[x1+ox*w1,y1+oy*w1],[x2+ox*w2,y2+oy*w2],[x2-ox*w2,y2-oy*w2],[x1-ox*w1,y1-oy*w1]]
-      svg.append('polygon').attr('points',poly.map(p=>p.join(',')).join(' ')).attr('fill',a[3]==='A'?'#b75d3d':'#32474e')
+      bands.append('polygon').attr('points',poly.map(p=>p.join(',')).join(' ')).attr('fill',fill)
         .append('title').text((a[3]==='A'?'Advance':'Retreat')+' · '+format(a[2])+' to '+format(b[2])+' survivors')
+      if(i<pts.length-1 && w2>.7)bands.append('circle').attr('cx',x2).attr('cy',y2).attr('r',w2).attr('fill',fill).attr('pointer-events','none')
     }
   }
-  svg.append('text').attr('class','tick-text').attr('x',10).attr('y',101).text('Niemen')
-  svg.append('text').attr('class','tick-text').attr('x',311).attr('y',15).attr('text-anchor','end').text('Moscow')
+  const tempPts=retreatTemps.map(([lon,t])=>x(lon)+','+ty(t)).join(' ')
+  svg.append('polyline').attr('points',tempPts).attr('fill','none').attr('stroke','#2c6475').attr('stroke-width',1.2)
+  const tempGroup=svg.append('g')
+  for(const [lon,t,day] of retreatTemps){
+    tempGroup.append('circle').attr('cx',x(lon)).attr('cy',ty(t)).attr('r',1.7).attr('fill','#2c6475')
+      .append('title').text(day+' · '+t+'° Réaumur ('+Math.round(t*1.25)+'°C)')
+  }
+  svg.append('text').attr('class','tick-text').attr('x',10).attr('y',28).text('Niemen · 422k')
+  svg.append('text').attr('class','tick-text').attr('x',312).attr('y',12).attr('text-anchor','end').text('Moscow · 100k')
+  svg.append('text').attr('class','tick-text').attr('x',10).attr('y',99).text('Retreat °R')
+  svg.append('text').attr('class','tick-text').attr('x',312).attr('y',ty(0)+3).attr('text-anchor','end').text('0°')
+  svg.append('text').attr('class','tick-text').attr('x',x(26.7)).attr('y',134).attr('text-anchor','middle').text('−30°R (Dec 6)')
 }
 async function start(){
   const [sources,geo,march]=await Promise.all([
@@ -73,7 +105,7 @@ async function start(){
   const f:Filters={...initial}, cells:HTMLButtonElement[]=[]
   const worker=new Worker(new URL('./aggregate.worker.ts',import.meta.url),{type:'module'})
   const view:View={...overview}
-  let sequence=0
+  let sequence=0, busy=false, pendingLive=false, liveFrame=0
   const defaultBundled=el('bundle').getAttribute('aria-pressed')==='true'
   const selects=['day','period','clock'] as const
   for(const side of ['from','to']){
@@ -94,12 +126,27 @@ async function start(){
     el<HTMLSelectElement>('to').value=dates[Math.ceil(f.to/24)-1].iso
     cells.forEach((cell,i)=>cell.setAttribute('aria-pressed',String(i===f.pair)))
   }
-  function query(patch:Partial<Filters>,keepFrame=false){
+  function postQuery(){
+    busy=true
+    el('atlas').setAttribute('aria-busy','true')
+    worker.postMessage({id:++sequence,filters:{...f},manifest,view:{...view},analysis:view.mode==='overview' && analysis.enabled()})
+  }
+  function query(patch:Partial<Filters>,keepFrame=false,live=false){
     Object.assign(f,patch)
     if(!keepFrame && Object.keys(patch).length)playback.reset()
     sync()
-    el('atlas').setAttribute('aria-busy','true')
-    worker.postMessage({id:++sequence,filters:{...f},manifest,view:{...view},analysis:view.mode==='overview' && analysis.enabled()})
+    if(live){
+      if(busy){pendingLive=true;return}
+      if(!liveFrame)liveFrame=requestAnimationFrame(()=>{
+        liveFrame=0
+        if(busy){pendingLive=true;return}
+        postQuery()
+      })
+      return
+    }
+    if(liveFrame){cancelAnimationFrame(liveFrame);liveFrame=0}
+    pendingLive=false
+    postQuery()
   }
   function choosePair(id:number){
     previewPair(-1)
@@ -109,12 +156,16 @@ async function start(){
     query({zone:!tour && f.zone===id?0:id,pair:-1},tour)
   }
   const map=createMap(geo,manifest,choosePair,id=>selectPlace(id))
-  const timeline=createTimeline((from,to)=>{if(from!==f.from || to!==f.to)query({from,to})})
-  const analysis=createAnalysis(manifest,reference,()=>query({}),(from,to)=>query({from,to}))
-  const playback=createPlayback(view,f,()=>query({}))
+  const timeline=createTimeline((from,to,live)=>{
+    if(!live || from!==f.from || to!==f.to)query({from,to},false,live)
+  })
+  const analysis=createAnalysis(manifest,reference,()=>query({}),(from,to)=>query({from,to}),
+    (o,d)=>map.spotlight(o,d),id=>selectPlace(id))
+  let radar:ReturnType<typeof createRadar>
+  const playback=createPlayback(view,f,()=>query({}),band=>radar?.highlightBand(band))
   const station=createStationMotion(map,manifest,playback.pause,id=>selectPlace(id,true))
-  const radar=createRadar(reference)
-  const connections=createConnections(manifest)
+  radar=createRadar(reference,band=>playback.highlightBand(band))
+  const connections=createConnections(manifest,(o,d)=>map.spotlight(o,d),id=>selectPlace(id))
   installFullscreen()
   const startHour=el<HTMLSelectElement>('cmp-start'),endHour=el<HTMLSelectElement>('cmp-end')
   const hourText=(n:number)=>String(n).padStart(2,'0')+':00'
@@ -122,9 +173,10 @@ async function start(){
     startHour.add(new Option(hourText(h),String(h)))
     endHour.add(new Option(hourText(h+1),String(h+1)))
   }
-  function compareRange(start:number,end:number){
+  function compareRange(start:number,end:number,live=false){
+    if(live && start===view.start && end===view.end)return
     view.start=start;view.end=end;startHour.value=String(start);endHour.value=String(end)
-    playback.reset();query({})
+    playback.reset();query({},false,live)
   }
   startHour.onchange=()=>compareRange(+startHour.value,Math.max(view.end,+startHour.value+1))
   endHour.onchange=()=>compareRange(Math.min(view.start,+endHour.value-1),+endHour.value)
@@ -357,8 +409,13 @@ async function start(){
   }
   worker.onmessage=({data}:MessageEvent<Answer>)=>{
     if(data.id!==sequence)return
+    busy=false
     if(data.result)render(data.result)
     else fail(data.error || 'Could not calculate this selection.')
+    if(pendingLive){
+      pendingLive=false
+      query({},true,true)
+    }
   }
   worker.onerror=e=>fail(e.message || 'Could not start the data worker.')
   if(requested==='holiday' || requested==='week')changeView(requested)

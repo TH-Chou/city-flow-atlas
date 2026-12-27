@@ -3,7 +3,7 @@ import {area, brushX, brushSelection, easeCubicInOut, line, max, pointer, scaleL
 import {createProfileMotion,motionAllowed,profileDuration} from './profile-motion'
 import { format, short, windowLabel, type Filters, type Result } from './model'
 
-export function createTimeline(change:(a:number,b:number)=>void) {
+export function createTimeline(change:(a:number,b:number,live?:boolean)=>void) {
   const svg=select<SVGSVGElement,unknown>('#time').attr('preserveAspectRatio','none')
   const animateProfile=createProfileMotion(svg.node()!)
   const grid=svg.append('g'), silhouette=svg.append('path').attr('fill','#b9cccc')
@@ -13,7 +13,7 @@ export function createTimeline(change:(a:number,b:number)=>void) {
   const overlay=svg.append('g').attr('class','brush')
   const rule=svg.append('line').attr('pointer-events','none').attr('stroke','#a54024').attr('y1',9).attr('y2',100).attr('opacity',0)
   const x=scaleLinear()
-  let hours=0
+  let hours=0, dragging=false
   let current:{r:Result; f:Filters}|undefined
   const read=document.getElementById('hour-read')!
   const calendar=document.getElementById('calendar-grid')!
@@ -52,27 +52,29 @@ export function createTimeline(change:(a:number,b:number)=>void) {
     rule.attr('opacity',0)
     read.textContent='New York local time'
   }
+  function snapRange(sel:[number,number]|null):[number,number]{
+    if(!sel)return [0,hours]
+    const a=Math.max(0,Math.min(hours-1,Math.round(x.invert(sel[0]))))
+    return [a,Math.min(hours,Math.max(a+1,Math.round(x.invert(sel[1]))))]
+  }
   function brushed(e:D3BrushEvent<unknown>) {
     if(!e.sourceEvent || !current)return
-    const v=e.selection as [number,number]|null
-    let a=0,b=hours
-    if(v){
-      a=Math.max(0,Math.min(hours-1,Math.round(x.invert(v[0]))))
-      b=Math.min(hours,Math.max(a+1,Math.round(x.invert(v[1]))))
-    }
+    dragging=false
+    const [a,b]=snapRange(e.selection as [number,number]|null)
     overlay.classed('full-domain',a===0 && b===hours)
-    change(a,b)
+    change(a,b,false)
     if(a===current.f.from && b===current.f.to)document.getElementById('window')!.textContent=
       windowLabel(current.f)+' · '+format(current.r.activeHours)+' hours · '+format(current.r.total)+' trips'
     overlay.call(brush.move,[x(a),x(b)])
   }
   const brush=brushX<unknown>().handleSize(5).on('brush',e=>{
     if(!current || !e.sourceEvent || !e.selection)return
+    dragging=true
     clearRead()
-    overlay.classed('full-domain',false)
-    const [a,b]=e.selection as [number,number]
-    const from=Math.min(hours-1,Math.max(0,Math.round(x.invert(a))))
-    document.getElementById('window')!.textContent=windowLabel({...current.f,from,to:Math.min(hours,Math.max(from+1,Math.round(x.invert(b))))})
+    const [a,b]=snapRange(e.selection as [number,number])
+    overlay.classed('full-domain',a===0 && b===hours)
+    document.getElementById('window')!.textContent=windowLabel({...current.f,from:a,to:b})
+    change(a,b,true)
   }).on('end',brushed)
   let drawnWidth=0
   function draw(animate=false){
@@ -126,5 +128,12 @@ export function createTimeline(change:(a:number,b:number)=>void) {
     const width=svg.node()!.clientWidth
     if(width!==drawnWidth)draw(drawnWidth===0)
   }).observe(svg.node()!)
-  return {update(r:Result,f:Filters){current={r,f};draw(true)}}
+  return {update(r:Result,f:Filters){
+    current={r,f}
+    if(dragging){
+      svg.attr('aria-label','Hourly timeline. Selected range contains '+format(r.total)+' trips. Use the date fields to select with a keyboard.')
+      return
+    }
+    draw(true)
+  }}
 }

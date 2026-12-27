@@ -38,7 +38,7 @@
 .target-ring { fill:#fff8; stroke:#b23e1e; stroke-width:1.35 }
 .target-name { font:500 12px var(--ui); fill:white }
 .target-plate { fill:#142e36 }
-.ribbon { cursor:pointer; fill:none; transition:stroke-width 230ms var(--ease) }
+.ribbon { cursor:pointer; fill:none; transition:stroke-width 230ms var(--ease),stroke-opacity 230ms var(--ease) }
 .route-hit { fill:none; stroke:transparent; vector-effect:non-scaling-stroke; pointer-events:stroke; cursor:pointer }
 .route { transition:opacity .18s var(--ease) }
 .previewing .route:not(.preview-route) { opacity:.095 }
@@ -46,7 +46,9 @@
 .retiring-routes .ribbon { pointer-events:none }
 .endpoint { stroke:white; stroke-width:1px; vector-effect:non-scaling-stroke; transition:opacity .15s }
 .entering-place .endpoint { opacity:0 }
-.highlight-path { fill:none; stroke:#0d3742; stroke-width:2; vector-effect:non-scaling-stroke }
+.highlight-path { fill:none; stroke:#0d3742; stroke-width:2.1; vector-effect:non-scaling-stroke }
+.highlight-origin { fill:white; stroke:#b3401e; stroke-width:1.9; vector-effect:non-scaling-stroke }
+.highlight-dest { fill:#b3401e; stroke:white; stroke-width:1.6; vector-effect:non-scaling-stroke }
 .focus-line { fill:none; stroke:#c44720; stroke-width:2; pointer-events:none; stroke-dasharray:1; stroke-dashoffset:0; animation:trace 420ms var(--ease) both }
 @keyframes trace { from { stroke-dashoffset:1 } to { stroke-dashoffset:0 } }
 
@@ -154,7 +156,7 @@
 .hour-strip { display:flex; flex:1; height:24px; gap:3px; margin:0 4px 13px; align-items:end; border-bottom:1px solid #bdc9c5 }
 .hour-strip button { height:100%; position:relative; flex:1; padding:0 }
 .hour-strip i { position:absolute; bottom:0; left:0; right:0; background:#69979b; transform-origin:bottom; height:100%; transition:transform 280ms var(--ease),background-color .16s }
-.hour-strip button[aria-pressed=true] i,.hour-strip button:enabled:hover i { background:#cb4c22!important }
+.hour-strip button[aria-pressed=true] i,.hour-strip button:enabled:hover i,.hour-strip button.band-active:enabled i { background:#cb4c22!important }
 .hour-strip button:disabled { opacity:.18 }
 .hour-strip button[data-tick]:after { content:attr(data-tick); position:absolute; bottom:-14px; left:50%; transform:translateX(-50%); font-size:10px; color:#43585a }
 .hour-strip button[aria-pressed=true] { outline:1px solid var(--rust); outline-offset:1px }
@@ -256,7 +258,7 @@
 .leaf-top{z-index:3;transform-origin:center bottom;animation:flap-out 6.4s var(--delay) infinite both}
 .leaf-bottom{z-index:4;transform-origin:center top;animation:flap-in 6.4s var(--delay) infinite both}
 @keyframes flap-out{0%,1%{transform:rotateX(0);filter:brightness(1)}5.3%{transform:rotateX(-90deg);filter:brightness(.57)}5.4%,99.9%{visibility:hidden}100%{visibility:visible;transform:rotateX(0)}}
-@keyframes flap-in{0%,5.2%{transform:rotateX(90deg);filter:brightness(.55)}9.2%{transform:rotateX(-5deg);filter:brightness(.97)}10.8%,100%{transform:rotateX(0);filter:brightness(1)}}
+@keyframes flap-in{0%,5.2%{transform:rotateX(90deg);filter:brightness(.55)}8.6%{transform:rotateX(0);filter:brightness(1)}9.7%{transform:rotateX(7.5deg);filter:brightness(.94)}11.2%,100%{transform:rotateX(0);filter:brightness(1)}}
 .station-wire{display:flex;align-items:stretch;min-width:0;min-height:29px;margin-bottom:6px;background:#22363a;color:#f4e4ca}
 .wire-label,#motion-switch{display:flex;align-items:center;white-space:nowrap;font-size:12px;padding:2px 11px;z-index:1}
 .wire-label{font-style:italic;border-right:1px solid #536669}.wire-window{display:flex;align-items:center;min-width:0;flex:1;overflow:hidden;background-image:radial-gradient(#91a5a029 .65px,transparent .85px);background-size:3px 3px}

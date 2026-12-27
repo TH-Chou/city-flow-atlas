@@ -80,8 +80,11 @@ main { padding-bottom:7px }
 #daypart-radar { display:block; width:100%; height:clamp(125px,14.3vh,185px) }
 #daypart-radar text { font-size:13px; fill:#40575a }
 .radar-gridlines { fill:none; stroke:#c1d1d0 }
-.radar-selection { stroke:#c44821; fill:#e2603229; stroke-width:2.5 }
-.radar-reference { stroke:#206779; fill:none; stroke-width:1.8; stroke-dasharray:4 3 }
+.radar-spoke-active { stroke:#c44821; stroke-width:1.6 }
+.radar-selection { stroke:#c44821; fill:#e2603229; stroke-width:2.5; pointer-events:none }
+.radar-reference { stroke:#206779; fill:none; stroke-width:1.8; stroke-dasharray:4 3; pointer-events:none }
+.radar-dot { fill:#c44821; stroke:white; stroke-width:1; pointer-events:none; transition:r .16s var(--ease) }
+.radar-dot-active { fill:#8f2b0d }
 #daypart-table { width:100%; border-collapse:collapse; font-size:11.5px }
 #daypart-table td,#daypart-table th { border-bottom:1px solid #e1e9e7; text-align:right; padding:1px 2px; font-weight:400 }
 #daypart-table th:first-child { text-align:left }
@@ -169,7 +172,9 @@ main { padding-bottom:7px }
 .network-chart { padding:10px 0; border-bottom:1px solid var(--rule) }
 .network-chart .note { font-size:12px }
 #partner-list { margin-top:7px }
-.partner-row { display:grid; grid-template-columns:minmax(95px,1.4fr) minmax(55px,1fr) minmax(46px,auto); gap:9px; align-items:center; padding:4px 0; border-bottom:1px solid #e1e7e4; font-size:14px }
+.partner-row { display:grid; grid-template-columns:minmax(95px,1.4fr) minmax(55px,1fr) minmax(46px,auto); gap:9px; align-items:center; padding:4px 3px; border-bottom:1px solid #e1e7e4; font-size:14px; cursor:pointer; border-radius:2px; transition:background-color .15s }
+.partner-row:hover,.partner-row:focus-visible { background:var(--light) }
+.partner-row:hover .partner-name,.partner-row:focus-visible .partner-name { color:var(--rust) }
 .partner-value,#mix-table td { text-align:right }
 .partner-track { height:5px; background:#e3ebe7; position:relative }
 .partner-track i { left:0; height:100%; background:#426976; position:absolute; transition:width 230ms var(--ease) }

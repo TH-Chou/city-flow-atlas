@@ -8,7 +8,11 @@ function breakdown(matrix:number[],within:number,total:number,pair:number){
   return [within,local-within,total-local]
 }
 
-export function createConnections(manifest:Manifest){
+export function createConnections(
+  manifest:Manifest,
+  spotlight?:(originId:number,destId?:number)=>void,
+  chooseZone?:(id:number)=>void
+){
   const partners=select('#partner-list'),mix=select('#mix-bars'),table=select('#mix-table')
   const ids=Object.keys(manifest.zones).map(Number)
   const rows=table.select('tbody').selectAll('tr').data(reachLabels).join('tr')
@@ -46,8 +50,22 @@ export function createConnections(manifest:Manifest){
       format(z.a)+' trips · '+(100*z.a/r.total).toFixed(1)+'% of selection')
     const footer=select('#partner-foot')
     const foot=ranked.length?(g?'Ranked by absolute daily difference.':'Top '+ranked.length+' account for '+(100*ranked.reduce((sum,z)=>sum+z.a,0)/r.total).toFixed(1)+'% of trips.'):'No trips in this selection.'
+    const showOnMap=(id:number)=>{
+      if(!spotlight)return
+      if(!f.zone || f.zone===id)spotlight(id)
+      else if(f.clock==='pickup')spotlight(f.zone,id)
+      else spotlight(id,f.zone)
+    }
     rank.attr('title',details).attr('aria-label',details)
-      .on('pointerenter focus',(_,z)=>footer.text(details(z))).on('pointerleave blur',()=>footer.text(foot))
+      .on('pointerenter focus',(_,z)=>{footer.text(details(z));showOnMap(z.id)})
+      .on('pointerleave blur',()=>{footer.text(foot);spotlight?.(0)})
+      .on('click',(_,z)=>{if(!chooseZone)return;spotlight?.(0);chooseZone(z.id)})
+      .on('keydown',(event:KeyboardEvent,z)=>{
+        if(event.key!=='Enter' && event.key!==' ')return
+        event.preventDefault()
+        if(!chooseZone)return
+        spotlight?.(0);chooseZone(z.id)
+      })
     footer.text(foot)
     const groups=[{name:g?.a??'Selection',total:r.total,counts:breakdown(r.matrix,r.withinZone,r.total,f.pair)}]
     if(g && c)groups.push({name:g.b,total:c.bTotal,counts:breakdown(c.bMatrix,c.bWithinZone,c.bTotal,f.pair)})

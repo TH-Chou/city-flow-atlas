@@ -84,7 +84,7 @@ dialog .sectionhead { flex-wrap:wrap; justify-content:flex-start; align-items:ba
 .study-list strong { font:21px/1.2 var(--serif) }
 .study-list span { font-size:13px; margin-top:5px; color:var(--muted) }
 .method-grid { grid-template-columns:repeat(3,1fr) }
-.method-grid svg { width:100%; height:115px }
+.method-grid svg { width:100%; height:136px }
 .method-grid p,.event-note { margin:9px 0; color:#364e56; line-height:1.6 }
 .method-grid>div,.event-note { border-top:1px solid var(--rule); padding-top:15px }
 @keyframes enter-panel { from { transform:translateY(6px); opacity:0 } to { transform:none; opacity:1 } }

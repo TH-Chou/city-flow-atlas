@@ -1,6 +1,6 @@
 import { eligibleDay, eligiblePeriod, type Filters, type View } from './model'
 
-export function createPlayback(view:View,filters:Filters,refresh:()=>void){
+export function createPlayback(view:View,filters:Filters,refresh:()=>void,onHoverBand?:(band:number)=>void){
   const strip=document.querySelector<HTMLElement>('.hour-strip')!
   const button=document.querySelector<HTMLButtonElement>('#play-loop')!
   const label=document.getElementById('frame-label')!
@@ -11,7 +11,8 @@ export function createPlayback(view:View,filters:Filters,refresh:()=>void){
   function inspectHour(button:HTMLButtonElement){
     if(button.disabled){hidePreview();return}
     const band=Math.floor(bars.indexOf(button)/4)
-    document.querySelectorAll('#daypart-table tbody tr').forEach((row,i)=>row.classList.toggle('hour-active',i===band))
+    if(onHoverBand)onHoverBand(band)
+    else document.querySelectorAll('#daypart-table tbody tr').forEach((row,i)=>row.classList.toggle('hour-active',i===band))
     preview.textContent=button.getAttribute('aria-label')
     preview.hidden=false
     const center=button.offsetLeft+button.offsetWidth/2
@@ -20,7 +21,11 @@ export function createPlayback(view:View,filters:Filters,refresh:()=>void){
   }
   function hidePreview(){
     preview.hidden=true
-    document.querySelector('#daypart-table .hour-active')?.classList.remove('hour-active')
+    if(onHoverBand)onHoverBand(-1)
+    else document.querySelector('#daypart-table .hour-active')?.classList.remove('hour-active')
+  }
+  function highlightBand(band:number){
+    bars.forEach((b,h)=>b.classList.toggle('band-active',band>=0 && Math.floor(h/4)===band))
   }
   let playing=false,timer:ReturnType<typeof setTimeout>|undefined
   function eligible(h:number){
@@ -61,6 +66,7 @@ export function createPlayback(view:View,filters:Filters,refresh:()=>void){
   new IntersectionObserver(([entry])=>{if(!entry.isIntersecting && playing)stop()}).observe(document.querySelector('.map-frame')!)
   return {
     pause:stop,
+    highlightBand,
     reset(){stop();view.frame=-1;sync()},
     received(profile:number[],baseline?:number[]){
       const count=bars.filter((_,h)=>eligible(h)).length

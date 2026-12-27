@@ -4,23 +4,31 @@ import { format, short, type Result, type View} from './model'
 
 export const daily=(n:number)=>format(Math.round(n*10)/10)
 export const signed=(n:number)=> (n>0?'+':n<0?'−':'')+daily(Math.abs(n))
-export function createComparisonTimeline(choose:(start:number,end:number)=>void){
+export function createComparisonTimeline(choose:(start:number,end:number,live?:boolean)=>void){
   const svg=select<SVGSVGElement,unknown>('#compare-time').attr('preserveAspectRatio','none'), axes=svg.append('g'),delta=svg.append('g')
   const lines=svg.append('g'),position=svg.append('rect').attr('fill','#ba765e').attr('opacity',.16)
   const animateProfile=createProfileMotion(svg.node()!)
   const overlay=svg.append('g').attr('class','brush')
   const x=scaleLinear().domain([0,24])
-  let current:{r:Result;v:View}|undefined
+  let current:{r:Result;v:View}|undefined, dragging=false
   const read=document.getElementById('hour-read')!
+  function snapHours(sel:[number,number]|null):[number,number]{
+    const a=sel?Math.min(23,Math.max(0,Math.round(x.invert(sel[0])))):0
+    return [a,sel?Math.min(24,Math.max(a+1,Math.round(x.invert(sel[1])))):24]
+  }
   const selection=brushX<unknown>().handleSize(5).on('brush',e=>{
-    if(e.sourceEvent)overlay.classed('full-domain',false)
+    if(!e.sourceEvent || !current || !e.selection)return
+    dragging=true
+    const [a,b]=snapHours(e.selection as [number,number])
+    overlay.classed('full-domain',a===0 && b===24)
+    choose(a,b,true)
   }).on('end',(e:D3BrushEvent<unknown>)=>{
     if(!e.sourceEvent || !current)return
-    const sel=e.selection as [number,number]|null
-    const a=sel?Math.min(23,Math.max(0,Math.round(x.invert(sel[0])))):0
-    const b=sel?Math.min(24,Math.max(a+1,Math.round(x.invert(sel[1])))):24
+    dragging=false
+    const [a,b]=snapHours(e.selection as [number,number]|null)
+    overlay.classed('full-domain',a===0 && b===24)
     overlay.call(selection.move,[x(a),x(b)])
-    choose(a,b)
+    choose(a,b,false)
   })
   let drawnWidth=0
   function draw(animate=false){
@@ -78,5 +86,9 @@ export function createComparisonTimeline(choose:(start:number,end:number)=>void)
     const width=svg.node()!.clientWidth
     if(width!==drawnWidth)draw(drawnWidth===0)
   }).observe(svg.node()!)
-  return {update(r:Result,v:View){current={r,v:{...v}};draw(true)}}
+  return {update(r:Result,v:View){
+    current={r,v:{...v}}
+    if(dragging)return
+    draw(true)
+  }}
 }

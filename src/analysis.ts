@@ -18,7 +18,14 @@ const metricValue=(d:Totals,metric:Metric,total:number)=>{
 const metricLabel=(n:number|null,metric:Metric)=>n===null?'—':metric==='fare'?money(n):n.toFixed(1)+(metric==='share'?'%':' min')
 const mean=(d:Route,field:Sort)=>field==='trips'?d.trips:metricValue(d,field,0)!
 
-export function createAnalysis(manifest:Manifest,reference:CityReference,request:()=>void,chooseWindow:(a:number,b:number)=>void){
+export function createAnalysis(
+  manifest:Manifest,
+  reference:CityReference,
+  request:()=>void,
+  chooseWindow:(a:number,b:number)=>void,
+  spotlightRoute?:(o:number,d:number)=>void,
+  chooseZone?:(id:number)=>void
+){
   const panel=byId('analysis'),content=byId('analysis-content')
   const measure=byId<HTMLSelectElement>('measure'), table=select('#routes-table tbody')
   const chart=select<SVGSVGElement,unknown>('#rhythm-chart').attr('role','group')
@@ -144,7 +151,7 @@ export function createAnalysis(manifest:Manifest,reference:CityReference,request
       this.getAnimations().forEach(a=>a.cancel())
     })
     const rows=table.selectAll<HTMLTableRowElement,Route>('tr').data(ordered,key).join(enter=>{
-      const tr=enter.append('tr')
+      const tr=enter.append('tr').attr('tabindex',0)
       tr.append('td').attr('class','route-title')
       const count=tr.append('td').append('span').attr('class','ledger-volume')
       count.append('i').attr('aria-hidden','true').append('b');count.append('span')
@@ -156,6 +163,20 @@ export function createAnalysis(manifest:Manifest,reference:CityReference,request
     rows.select('.ledger-volume b').style('transform',d=>'scaleX('+d.n/largest+')')
     rows.select('.duration').text(d=>mean(d,'duration').toFixed(1))
     rows.select('.fare').text(d=>money(mean(d,'fare')))
+    rows.on('pointerenter focus',(_,d)=>spotlightRoute?.(d.o,d.d))
+      .on('pointerleave blur',()=>spotlightRoute?.(0,0))
+      .on('click',(_,d)=>{
+        if(!chooseZone)return
+        spotlightRoute?.(0,0)
+        chooseZone(current?.f.zone===d.o?d.d:d.o)
+      })
+      .on('keydown',(event:KeyboardEvent,d)=>{
+        if(event.key!=='Enter' && event.key!==' ')return
+        event.preventDefault()
+        if(!chooseZone)return
+        spotlightRoute?.(0,0)
+        chooseZone(current?.f.zone===d.o?d.d:d.o)
+      })
     if(motionAllowed())rows.each(function(d){
       const start=old.get(key(d))
       if(start===undefined)return

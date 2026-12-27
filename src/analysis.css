@@ -34,7 +34,9 @@
 #routes-table th button {white-space:nowrap;padding:3px 0}
 #routes-table th[aria-sort=ascending] button:after {content:' ↑';color:var(--rust)}
 #routes-table th[aria-sort=descending] button:after {content:' ↓';color:var(--rust)}
-#routes-table tbody tr:hover {background:#f4f6f4}
+#routes-table tbody tr { cursor:pointer; transition:background-color .15s }
+#routes-table tbody tr:hover,#routes-table tbody tr:focus-visible { background:#eef4f2 }
+#routes-table tbody tr:hover .route-title,#routes-table tbody tr:focus-visible .route-title { color:var(--rust) }
 .ledger-volume {display:inline-flex;align-items:center;justify-content:end;gap:8px}
 .ledger-volume i {width:clamp(20px,6vw,85px);height:4px;background:#e8eeeb;display:block;overflow:hidden}
 .ledger-volume b {display:block;height:100%;background:#52727a;transform-origin:left;transition:transform 240ms var(--ease)}
